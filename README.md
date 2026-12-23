@@ -147,4 +147,4 @@ Vyana is a portfolio project. It is **not** a substitute for professional medica
 
 ## License
 
-[MIT](LICENSE)
+Copyright (c) 2026 Piyush Garg. All rights reserved. See [LICENSE](LICENSE).
