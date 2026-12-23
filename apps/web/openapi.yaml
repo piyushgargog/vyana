@@ -8,8 +8,7 @@ info:
 
     This file is generated from `packages/shared/src/contracts` by `pnpm docs:openapi`. Do not edit it by hand.
   license:
-    name: MIT
-    identifier: MIT
+    name: All rights reserved
 servers:
   - url: /
     description: "Same origin as the web app (local: http://localhost:3000)"

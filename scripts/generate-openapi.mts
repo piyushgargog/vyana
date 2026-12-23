@@ -125,7 +125,7 @@ const doc = {
     version: "0.1.0",
     description:
       "HTTP API behind the Vyana web and mobile apps. JSON is snake_case. Every route except the public share link needs `Authorization: Bearer <Supabase access token>`. Errors always use the `ApiErrorBody` shape.\n\nThis file is generated from `packages/shared/src/contracts` by `pnpm docs:openapi`. Do not edit it by hand.",
-    license: { name: "MIT", identifier: "MIT" },
+    license: { name: "All rights reserved" },
   },
   servers: [{ url: "/", description: "Same origin as the web app (local: http://localhost:3000)" }],
   security: [{ bearerAuth: [] }],
