@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && pnpm --dir ../.. exec tsc -p apps/web/tsconfig.json --noEmit",
     "test": "vitest run",
     "verify:interactions": "tsx --conditions=react-server ../../scripts/verify-interactions.mts",
     "verify:red-flags": "tsx --conditions=react-server ../../scripts/verify-red-flags.mts",
