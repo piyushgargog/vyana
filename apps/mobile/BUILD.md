@@ -24,6 +24,8 @@ The native Gradle project lives in [`android/`](android/) and is tracked in git.
    | `EXPO_PUBLIC_API_URL` | Deployed web app URL (`https://vyanahealth.app`, no trailing slash) |
    | `EXPO_PUBLIC_USE_MOCKS` | `false` |
 
+   The service-role key, the TinyFish key and the AI keys belong only to the web deploy.
+
 ## Build in Android Studio
 
 1. Open `apps/mobile/android` in **Android Studio**.
