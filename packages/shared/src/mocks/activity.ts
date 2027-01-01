@@ -39,10 +39,3 @@ export const activityMockReadings: DeviceSpotReading[] = [
   { type: "heart_rate", value: 78, value2: null, unit: "bpm", measured_at: at(0, "10:00:00"), source: "health_connect", device_name: "Pixel Watch" },
   { type: "heart_rate", value: 82, value2: null, unit: "bpm", measured_at: at(2, "10:05:00"), source: "health_connect", device_name: "Pixel Watch" },
 ];
-
-/** The same screens with nothing recorded: the empty state. */
-export const activityEmptyMock: { today: string; days: DailyActivityRow[]; readings: DeviceSpotReading[] } = {
-  today: activityMockToday,
-  days: [],
-  readings: [],
-};
