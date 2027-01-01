@@ -1,7 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MISSED_DOSE_GRACE_MINUTES } from "@vyana/shared";
-import { istDate } from "../dates";
+import { MISSED_DOSE_GRACE_MINUTES, istDayOf } from "@vyana/shared";
 import type { PushMessage, PushResult } from "../push";
 
 /**
@@ -19,8 +18,8 @@ export const GRACE_MINUTES = MISSED_DOSE_GRACE_MINUTES;
  */
 export const CATCH_UP_MINUTES = 180;
 
-/** A dose log counts for a due dose when it is for the same medicine and within this many minutes of it. */
-const LOG_MATCH_MINUTES = 30;
+/** A dose log counts for the due dose it was written for, with this much slack for clock skew between the phone and the server. A wider window let one log stand in for a neighbouring dose of the same medicine (issue #741). */
+const LOG_SKEW_MINUTES = 5;
 const CHUNK = 100;
 const MINUTE = 60_000;
 
@@ -67,7 +66,7 @@ export function istTime(d: Date): string {
 export function listOverdueDoses(items: CareItem[], now: Date): DueDose[] {
   const newest = now.getTime() - GRACE_MINUTES * MINUTE;
   const oldest = newest - CATCH_UP_MINUTES * MINUTE;
-  const days = [istDate(new Date(oldest)), istDate(new Date(newest))];
+  const days = [istDayOf(new Date(oldest).toISOString()), istDayOf(new Date(newest).toISOString())];
   const out: DueDose[] = [];
   for (const date of [...new Set(days)]) {
     for (const item of items) {
@@ -83,10 +82,11 @@ export function listOverdueDoses(items: CareItem[], now: Date): DueDose[] {
 
 /**
  * Of the overdue doses, those that were not handled and not alerted yet. A dose is handled when the patient logged
- * it as `taken` or `skipped` within 30 minutes of its time; no log, or a log saying `missed`, leaves it open, so a
- * caregiver also hears about a dose the patient says they missed (decided by Piyush, 13 Oct). It was alerted when
- * a `missed_dose_alerts` row exists for exactly that medicine and time. `checked` is how many overdue doses were
- * looked at.
+ * it as `taken` or `skipped` for that same scheduled time (a few minutes of slack for clock skew), matched
+ * closest first; one log stands for one dose, so a log for a later dose never clears an earlier one. No log, or a
+ * it open, so a caregiver also hears about a dose the patient says they missed (decided by Piyush, 13 Oct). It was
+ * alerted when a `missed_dose_alerts` row exists for exactly that medicine and time. `checked` is how many overdue
+ * doses were looked at.
  */
 export function findMissedDoses(
   items: CareItem[],
@@ -96,15 +96,27 @@ export function findMissedDoses(
 ): { checked: number; missed: DueDose[] } {
   const overdue = listOverdueDoses(items, now);
   const alerted = new Set(alerts.map((a) => `${a.item_id}|${new Date(a.scheduled_for).getTime()}`));
-  const missed = overdue.filter((dose) => {
-    if (alerted.has(`${dose.item_id}|${dose.due.getTime()}`)) return false;
-    return !logs.some(
-      (log) =>
-        log.status !== "missed" &&
-        log.item_id === dose.item_id &&
-        Math.abs(new Date(log.scheduled_for).getTime() - dose.due.getTime()) <= LOG_MATCH_MINUTES * MINUTE,
-    );
+  // Match logs to doses closest first, one log per dose: an exact log belongs to its own dose even
+  // when a neighbouring dose is within the skew window, so a 09:05 log never clears a 09:00 dose.
+  const pairs: { diff: number; log: number; dose: number }[] = [];
+  overdue.forEach((dose, d) => {
+    logs.forEach((log, i) => {
+      if (log.status === "missed" || log.item_id !== dose.item_id) return;
+      const diff = Math.abs(new Date(log.scheduled_for).getTime() - dose.due.getTime());
+      if (diff <= LOG_SKEW_MINUTES * MINUTE) pairs.push({ diff, log: i, dose: d });
+    });
   });
+  pairs.sort((a, b) => a.diff - b.diff);
+  const usedLogs = new Set<number>();
+  const handled = new Set<number>();
+  for (const pair of pairs) {
+    if (usedLogs.has(pair.log) || handled.has(pair.dose)) continue;
+    usedLogs.add(pair.log);
+    handled.add(pair.dose);
+  }
+  const missed = overdue.filter(
+    (dose, d) => !alerted.has(`${dose.item_id}|${dose.due.getTime()}`) && !handled.has(d),
+  );
   return { checked: overdue.length, missed };
 }
 
@@ -114,15 +126,30 @@ export function firstName(fullName: string | null | undefined): string | null {
   return first ? first : null;
 }
 
-const chunks = <T>(list: T[]): T[][] => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
+export const chunks = <T>(list: T[]): T[][] => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
 
-/** Runs a query for many ids, `CHUNK` ids per request (a long `in (...)` list overflows a URL), and joins the rows. */
-async function readChunked<T>(ids: string[], query: (part: string[]) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+/** Rows read per request inside one id chunk: PostgREST never returns more than this at once. */
+const ROW_PAGE = 1000;
+
+/**
+ * Runs a query for many ids, `CHUNK` ids per request (a long `in (...)` list overflows a URL), and joins the
+ * rows. Each chunk is itself paged `ROW_PAGE` rows at a time — an id chunk can hold more rows than one
+ * PostgREST response returns — so `query` takes the row range as well and must order stably, or pages
+ * could overlap or skip rows.
+ */
+export async function readChunked<T>(
+  ids: string[],
+  query: (part: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> {
   const out: T[] = [];
   for (const part of chunks(ids)) {
-    const { data, error } = await query(part);
-    if (error) throw error;
-    out.push(...(data ?? []));
+    for (let from = 0; ; from += ROW_PAGE) {
+      const { data, error } = await query(part, from, from + ROW_PAGE - 1);
+      if (error) throw error;
+      const rows = data ?? [];
+      out.push(...rows);
+      if (rows.length < ROW_PAGE) break;
+    }
   }
   return out;
 }
@@ -156,8 +183,8 @@ export async function runMissedDoseCheck(sb: SupabaseClient, send: PushSender, n
   }
 
   const items = (
-    await readChunked<CareItem>([...caregiversOf.keys()], (part) =>
-      sb.from("prescription_items").select("id, patient_id, times, start_date, end_date").in("patient_id", part).eq("active", true),
+    await readChunked<CareItem>([...caregiversOf.keys()], (part, from, to) =>
+      sb.from("prescription_items").select("id, patient_id, times, start_date, end_date").in("patient_id", part).eq("active", true).order("id").range(from, to),
     )
   ).filter((i) => i.times.length > 0);
 
@@ -165,13 +192,13 @@ export async function runMissedDoseCheck(sb: SupabaseClient, send: PushSender, n
   if (overdue.length === 0) return { checked: 0, alerts_sent: 0 };
 
   const itemIds = [...new Set(overdue.map((d) => d.item_id))];
-  const since = new Date(Math.min(...overdue.map((d) => d.due.getTime())) - LOG_MATCH_MINUTES * MINUTE).toISOString();
+  const since = new Date(Math.min(...overdue.map((d) => d.due.getTime())) - LOG_SKEW_MINUTES * MINUTE).toISOString();
   const [logs, alerts] = await Promise.all([
-    readChunked<DoseLogRef>(itemIds, (part) =>
-      sb.from("dose_logs").select("item_id, scheduled_for, status").in("item_id", part).gte("scheduled_for", since),
+    readChunked<DoseLogRef>(itemIds, (part, from, to) =>
+      sb.from("dose_logs").select("item_id, scheduled_for, status").in("item_id", part).gte("scheduled_for", since).order("id").range(from, to),
     ),
-    readChunked<DoseRef>(itemIds, (part) =>
-      sb.from("missed_dose_alerts").select("item_id, scheduled_for").in("item_id", part).gte("scheduled_for", since),
+    readChunked<DoseRef>(itemIds, (part, from, to) =>
+      sb.from("missed_dose_alerts").select("item_id, scheduled_for").in("item_id", part).gte("scheduled_for", since).order("item_id").order("scheduled_for").range(from, to),
     ),
   ]);
 
@@ -181,8 +208,8 @@ export async function runMissedDoseCheck(sb: SupabaseClient, send: PushSender, n
   // Who to tell: the phones of the patient's caregivers.
   const patientIds = [...new Set(missed.map((m) => m.patient_id))];
   const caregiverIds = [...new Set(patientIds.flatMap((p) => caregiversOf.get(p) ?? []))];
-  const tokenRows = await readChunked<{ user_id: string; token: string }>(caregiverIds, (part) =>
-    sb.from("push_tokens").select("user_id, token").in("user_id", part),
+  const tokenRows = await readChunked<{ user_id: string; token: string }>(caregiverIds, (part, from, to) =>
+    sb.from("push_tokens").select("user_id, token").in("user_id", part).order("token").range(from, to),
   );
   const tokensOf = (patientId: string) =>
     (caregiversOf.get(patientId) ?? []).flatMap((c) => tokenRows.filter((t) => t.user_id === c).map((t) => t.token));
@@ -203,10 +230,13 @@ export async function runMissedDoseCheck(sb: SupabaseClient, send: PushSender, n
   if (claimed.length === 0) return { checked, alerts_sent: 0 };
 
   const names = new Map<string, string>();
-  const profiles = await readChunked<{ id: string; full_name: string | null }>(patientIds, (part) =>
-    sb.from("profiles").select("id, full_name").in("id", part),
+  const profiles = await readChunked<{ id: string; full_name: string | null }>(patientIds, (part, from, to) =>
+    sb.from("profiles").select("id, full_name").in("id", part).order("id").range(from, to),
   );
-  for (const p of profiles) if (firstName(p.full_name)) names.set(p.id, firstName(p.full_name) as string);
+  for (const p of profiles) {
+    const name = firstName(p.full_name);
+    if (name) names.set(p.id, name);
+  }
 
   // No medicine name, no condition and only the first name: a locked screen shows this text.
   const messages: PushMessage[] = claimed.flatMap((m) =>
