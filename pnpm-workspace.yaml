@@ -2,11 +2,29 @@ packages:
   - "apps/*"
   - "packages/*"
 
+# Keep .pnpm folder names short so Windows CMake/Ninja stays under the 260-char MAX_PATH
+# when building apps/mobile/android locally in Android Studio or Gradle.
+virtualStoreDirMaxLength: 24
+
 # Expo and Next must share one React copy, otherwise hooks from @vyana/shared break.
 # Pinned to the version Expo SDK 57 expects.
 overrides:
   react: 19.2.3
   react-dom: 19.2.3
+  # Security patches for Dependabot / Trivy alerts (critical, high, and semver medium).
+  cross-spawn: ">=7.1.1"
+  vite: ">=7.3.8"
+  node-forge: ">=1.5.0"
+  zod: ">=4.6.6"
+  "undici@>=7 <8": ">=7.30.1"
+  "ws@>=7 <8": ">=7.5.16"
+  "js-yaml@>=3 <4": ">=3.15.3"
+  "js-yaml@>=4 <5": ">=4.3.3"
+  decode-uri-component: ">=0.5.1"
+  parse5: ">=8.1.1"
+  tmp: ">=0.2.6"
+  "semver@>=6 <7": ">=6.3.2"
+  "semver@>=7 <8": ">=7.8.6"
 
 allowBuilds:
   sharp: false
@@ -26,13 +44,23 @@ minimumReleaseAgeExclude:
   - expo@57.0.28 || 57.0.29
   - "@expo/ui@57.0.23 || 57.0.24"
   - expo-router@57.0.26 || 57.0.27
-  - expo-splash-screen@57.0.10
+  - expo-splash-screen@57.0.10 || 57.0.11
   - "@expo/metro-runtime@57.0.17"
   - expo-asset@57.0.20
   - expo-constants@57.0.22
   - expo-linking@57.0.13
   - expo-notifications@57.0.23
-  - expo-location@57.0.22
+  - expo-location@57.0.22 || 57.0.23
+  - "@expo/config-plugins@57.0.12"
+  - "@expo/image-utils@0.11.7"
+  - "@expo/plist@0.8.2"
+  - "@expo/require-utils@57.0.7"
+  - "@expo/schema-utils@57.0.3"
+  - expo-background-task@57.0.22
+  - expo-build-properties@57.0.23
+  - expo-glass-effect@57.0.5
+  - expo-image-picker@57.0.21
+  - expo-task-manager@57.0.22
 
 # Dev-toolchain audit exceptions (issue #154). pnpm v11+ reads auditConfig only
 # from this file, not from package.json. See SECURITY.md "Accepted risks".
