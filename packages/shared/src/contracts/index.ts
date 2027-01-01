@@ -2,11 +2,21 @@
 // Field names are final: JSON over HTTP is snake_case, the same as the DB columns.
 import { z } from "zod";
 
-export const ErrorCode = z.enum(["UNAUTHORIZED","FORBIDDEN","BAD_REQUEST","NOT_FOUND","UPSTREAM_TIMEOUT","UPSTREAM_ERROR","INTERNAL","RATE_LIMITED"]);
+export const ErrorCode = z.enum(["UNAUTHORIZED","FORBIDDEN","BAD_REQUEST","NOT_FOUND","UPSTREAM_TIMEOUT","UPSTREAM_ERROR","INTERNAL","RATE_LIMITED","PAYLOAD_TOO_LARGE"]);
 export const ApiErrorBody = z.object({ error: z.object({ code: ErrorCode, message: z.string() }) });
 
-export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);       // YYYY-MM-DD
-const hhmm = z.string().regex(/^\d{2}:\d{2}$/);                  // HH:MM 24h
+// The regex alone accepts 2026-02-30, which JS date math silently rolls to March
+// while Postgres rejects it outright — so a date must also be a real calendar day.
+const daysInMonth = (year: number, month: number): number =>
+  [31, (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+const isRealDate = (s: string): boolean => {
+  const [year, month, day] = s.split("-").map(Number);
+  // Year 0000 satisfies the leap rule for February, but there is no year zero in
+  // the calendar Postgres stores, so it must be rejected here too.
+  return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
+};
+export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate); // YYYY-MM-DD, a real day
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);      // HH:MM 24h, same bounds as the server's HHMM
 
 // ---------- AI accuracy & safety (plan §2A) ----------
 export const Language = z.enum(["en","hi","hinglish"]);
@@ -25,6 +35,22 @@ export const EmergencyContact = z.object({ name: z.string(), phone: z.string() }
 // import out of this file (extensionless, .js and .ts forms each break one of the loaders),
 // and constants.ts is Vaibhav-owned. The equality test pins the two lists to each other.
 export const CarePlanMeal = z.enum(["breakfast", "lunch", "dinner", "snack"]);
+export const PriceSource = z.enum(["1mg","pharmeasy","netmeds","apollo","janaushadhi","healthians","redcliffe","thyrocare","1mg_labs"]);
+export const PriceQuote = z.object({
+  kind: z.enum(["medicine","lab_test"]),
+  query: z.string(),
+  source: PriceSource,
+  product_name: z.string(),
+  pack_size: z.string().nullable(),
+  price: z.number().nullable(),          // INR selling price
+  mrp: z.number().nullable(),            // INR
+  in_stock: z.boolean().nullable(),
+  product_url: z.string().nullable(),
+  fetched_at: z.string(),                // ISO datetime
+  price_verified: z.boolean().optional(), // CONTRACT CHANGED 13 Oct (ADR-050): price seen on the fetched page
+});
+export const SourceStatus = z.object({ source: PriceSource, status: z.enum(["pending","ok","not_found","timeout","error"]) }); // "pending" added 13 Oct (ADR-050)
+
 export const Hospital = z.object({
   name: z.string(),
   address: z.string().nullable(),
@@ -66,12 +92,28 @@ export const LabValue = z.object({
 
 export const SourceLink = z.object({ title: z.string(), url: z.string() });
 
+// ---------- single-medicine price check ----------
+// No route of its own (ADR-038): medicines.compare posts a one-item basket and returns BasketCompareRes.
+export const MedicinesCompareReq = z.object({ medicine: z.string().trim().min(2), strength: z.string().optional() });
+
+// ---------- POST /api/labs/compare ----------
+export const LabsCompareReq = z.object({ test_name: z.string().trim().min(2), city: z.string().trim().min(2) });
+export const LabsCompareRes = z.object({            // CONTRACT CHANGED 13 Oct (ADR-050): a job like the basket
+  job_id: z.string().min(1),                          // poll GET /api/labs/compare/{job_id} while running
+  status: z.enum(["running","done"]),
+  query: z.string(), city: z.string(),
+  quotes: z.array(PriceQuote),                        // verified first, by price
+  sources: z.array(SourceStatus),
+  cheapest: PriceQuote.nullable(),                    // lowest VERIFIED price
+  cached: z.boolean(),
+});
+
 // ---------- POST /api/blood/search · GET /api/blood/search/{job_id} ----------  (RapidBlood, v1.1.0)
-// A job like the blood search: POST starts it, poll GET while `status` is "running". Words in the UI are "listed",
+// A job like the basket and the labs: POST starts it, poll GET while `status` is "running". Words in the UI are "listed",
 // never "available": a row is what a public source page showed at `fetched_at`.
 export const BloodGroup = z.enum(["A+","A-","B+","B-","AB+","AB-","O+","O-"]);
 export const BloodComponent = z.enum(["whole_blood","red_cells","platelets","plasma"]);
-export const BloodSearchReq = z.object({ blood_group: BloodGroup, component: BloodComponent, city: z.string().min(2).max(60) });
+export const BloodSearchReq = z.object({ blood_group: BloodGroup, component: BloodComponent, city: z.string().trim().min(2).max(60) });
 export const BloodBank = z.object({
   name: z.string(),
   address: z.string().nullable(),
@@ -100,10 +142,10 @@ export const BloodRequest = z.object({
   blood_group: BloodGroup,
   component: BloodComponent,
   units: z.number().int().min(1).max(10),
-  hospital_name: z.string().min(2),
-  city: z.string().min(2),
-  contact_name: z.string().min(1),
-  contact_phone: z.string().min(5),
+  hospital_name: z.string().trim().min(2),
+  city: z.string().trim().min(2),
+  contact_name: z.string().trim().min(1),
+  contact_phone: z.string().trim().min(5),
   status: BloodRequestStatus,
   note: z.string().max(500).nullable(),
   created_at: z.string(),
@@ -117,7 +159,7 @@ export const EmergencyNearbyReq = z.object({ lat: Lat, lng: Lng });
 export const EmergencyNearbyRes = z.object({ area: z.string().nullable(), hospitals: z.array(Hospital), cached: z.boolean() });
 
 // ---------- POST /api/emergency/sos ----------
-export const EmergencySosReq = z.object({ lat: Lat, lng: Lng, note: z.string().max(500).optional() });
+export const EmergencySosReq = z.object({ lat: Lat, lng: Lng, note: z.string().trim().max(500).optional() });
 export const EmergencySosRes = z.object({
   request_id: z.guid(),
   status: z.enum(["requested","dispatched","arriving","completed","cancelled"]),
@@ -137,7 +179,7 @@ const registrationYear = z.number().int().min(1950).refine((y) => y <= currentRe
 
 // ---------- POST /api/doctors/verify ----------  (role: doctor, verifies self)
 export const DoctorVerifyReq = z.object({
-  reg_no: z.string().min(1).max(40), state_council: z.string().min(2),
+  reg_no: z.string().min(1).max(40), state_council: z.string().min(2).max(80),
   year_of_registration: registrationYear.optional(),
 });
 export const DoctorVerifyRes = z.object({
@@ -152,14 +194,16 @@ export const DoctorVerifyRes = z.object({
 export const AdminDoctorCheckReq = z.object({
   doctor_id: z.guid(), decision: z.enum(["approve","reject"]),
   reg_no: z.string().min(1).max(40), state_council: z.string().min(2).max(80),
-  year: registrationYear.nullable(), note: z.string().max(300),
+  year: registrationYear.nullable(), note: z.string().trim().min(1).max(300),
 });
 
 // ---------- Plans, waitlist and AI usage (v1.3, #305) ----------
-// PROVISIONAL, mock-first: the plans table (plans.features) and the M1/M2 hooks land with
-// Vaibhav's work; these schemas carry the same shape so the screens do not change. The page
-// reads its numbers from the plan's features — never from text typed into a page — and no plan
-// carries a price or a date anywhere.
+// The plans catalogue and the signed-in user's plan now come from the plans table through
+// usePlans / useCurrentPlan, and today's AI usage through useMyAiUsageToday (#418); the
+// waitlist join moves to the database hook with open PR #529. These schemas stay as the
+// shared shapes the client and forms parse against. The page reads its numbers from the
+// plan's features — never from text typed into a page — and no plan carries a price or
+// a date anywhere.
 export const Plan = z.object({
   slug: z.enum(["free", "family"]),
   name: z.string().min(1),
@@ -172,7 +216,7 @@ export const PlansRes = z.object({
 });
 export const JoinWaitlistReq = z.object({
   email: z.string().email(),
-  note: z.string().max(200).optional(),
+  note: z.string().trim().max(200).optional(),
 });
 export const JoinWaitlistRes = z.object({
   status: z.enum(["joined", "already_on_list"]),
@@ -214,9 +258,38 @@ export const AgentDecideRes = z.object({
   undo_seconds: z.number().int().min(0),
 });
 
+// ---------- POST /api/cron/care-agent ---------- (scheduler only, RUNBOOK.md)
+// The loop answers counts only. The contract pins the shape the scheduler reads, so a drift between what the
+// loop returns and what the scheduler expects fails loudly in dev and CI instead of silently (issue #667).
+export const CareAgentLoopRes = z.object({
+  /** Patients looked at this run. */
+  patients: z.number().int().min(0),
+  /** Proposals written this run. */
+  created: z.number().int().min(0),
+  /** Open proposals the database closed as expired at the end of the run. */
+  expired: z.number().int().min(0),
+  /** True when the page cap stopped the run before every patient was read. */
+  capped: z.boolean(),
+});
+
+// ---------- POST /api/cron/missed-doses ---------- (scheduler only, pg_cron)
+// The check answers counts only; same pinning as the care-agent loop above (issue #667).
+export const MissedDoseCheckRes = z.object({
+  /** Overdue doses of patients with a caregiver that were looked at. */
+  checked: z.number().int().min(0),
+  /** Doses for which an alert was recorded and pushed to the caregivers (one count per dose, not per phone). */
+  alerts_sent: z.number().int().min(0),
+  /** Doses looked at by the late-dose nudge pass (issue #495). */
+  late_checked: z.number().int().min(0),
+  /** Late-dose nudges sent to patients. */
+  late_patient_sent: z.number().int().min(0),
+  /** Late-dose nudges sent to caregivers. */
+  late_caregiver_sent: z.number().int().min(0),
+});
+
 // ---------- POST /api/prescriptions/extract ----------
 // client first uploads the file to bucket "prescriptions" at {user_id}/{uuid}.{ext}
-export const PrescriptionExtractReq = z.object({ file_path: z.string() });
+export const PrescriptionExtractReq = z.object({ file_path: z.string().min(1) });
 export const PrescriptionExtractRes = z.object({
   prescription_id: z.guid(),
   doctor_name: z.string().nullable(),
@@ -229,7 +302,7 @@ export const PrescriptionExtractRes = z.object({
 
 // ---------- POST /api/reports/analyze ----------
 // client first uploads the file to bucket "lab-reports" at {user_id}/{uuid}.{ext}
-export const ReportAnalyzeReq = z.object({ file_path: z.string(), report_date: isoDate.optional() });
+export const ReportAnalyzeReq = z.object({ file_path: z.string().min(1), report_date: isoDate.optional() });
 export const ReportAnalyzeRes = z.object({
   report_id: z.guid(),
   lab_name: z.string().nullable(),
@@ -244,16 +317,56 @@ export const ReportAnalyzeRes = z.object({
 export const LabValueCorrectReq = z
   .object({
     value_id: z.guid(),
-    value: z.number().finite().nullable(),
+    value: z.number().finite().nullable().optional(),                  // omitted = a text-only correction; the refine still requires a value or a value_text
     value_text: z.string().trim().min(1).max(60).nullable().optional(), // a written result, e.g. "Negative"
     unit: z.string().trim().min(1).max(20).nullable().optional(),       // omitted = keep the stored unit
   })
-  .refine((b) => b.value !== null || !!b.value_text, { message: "Send a value or a value_text", path: ["value"] });
+  .refine((b) => b.value != null || !!b.value_text, { message: "Send a value or a value_text", path: ["value"] });
 export const LabValueCorrectRes = z.object({
   report_id: z.guid(),
   value: LabValue,
   summary: z.string(),
   follow_up_tests: z.array(z.string()),
+});
+
+// ---------- POST /api/prescriptions/basket ----------
+export const BasketItemInput = z.object({
+  medicine: z.string().trim().min(2),
+  strength: z.string().optional(),
+  quantity: z.number().int().positive().optional(),   // packs to buy; default 1
+});
+export const BasketCompareReq = z.object({
+  prescription_id: z.guid().optional(),      // price the prescription's active items
+  items: z.array(BasketItemInput).min(1).max(10).optional(), // or an ad-hoc list (e.g. "Reorder" for one item)
+}).refine((b) => Boolean(b.prescription_id) !== Boolean(b.items), { message: "Send prescription_id or items, not both" });
+export const BasketLine = z.object({
+  medicine: z.string(),
+  strength: z.string().nullable(),
+  quantity: z.number().int(),
+  product_name: z.string().nullable(),
+  pack_size: z.string().nullable(),
+  unit_price: z.number().nullable(),                  // INR per pack
+  line_total: z.number().nullable(),                  // unit_price × quantity; null unless price_verified
+  in_stock: z.boolean().nullable(),
+  product_url: z.string().nullable(),
+  price_verified: z.boolean(),                        // the price was found on the fetched product page (plan §2A)
+});
+export const PharmacyBasket = z.object({
+  source: PriceSource,
+  status: z.enum(["pending","ok","partial","not_found","timeout","error"]), // pending = agent still running; partial = some items missing or unverified
+  lines: z.array(BasketLine),
+  total: z.number().nullable(),                       // sum of verified lines
+  missing: z.array(z.string()),                       // medicines not found on this pharmacy
+  checkout_url: z.string().nullable(),                // page the user opens to order and pay
+});
+export const BasketCompareRes = z.object({
+  job_id: z.string().min(1),                          // opaque; poll GET /api/prescriptions/basket/{job_id} while running
+  status: z.enum(["running","done"]),               // done = no basket is pending
+  baskets: z.array(PharmacyBasket),                   // complete baskets first, then by total asc; nulls last
+  cheapest_source: PriceSource.nullable(),            // cheapest COMPLETE basket
+  generic: z.object({ lines: z.array(BasketLine), total: z.number().nullable() }).nullable(), // Jan Aushadhi
+  savings_vs_highest: z.number().nullable(),          // INR: most expensive complete basket − cheapest
+  cached: z.boolean(),
 });
 
 // ---------- POST /api/care-plan ----------  (replaces the v1 nutrition plan)
@@ -300,10 +413,10 @@ export const InteractionsRes = z.object({
 
 // ---------- POST /api/triage ----------  (never names a disease)
 export const TriageReq = z.object({
-  symptoms: z.string().min(3).max(1000),
+  symptoms: z.string().trim().min(3).max(1000),
   age: z.number().int().min(0).max(120).optional(),
   sex: z.enum(["male","female","other"]).optional(),
-  duration: z.string().max(100).optional(),
+  duration: z.string().trim().max(100).optional(),
   language: Language.optional(),
 });
 export const TriageRes = z.object({
@@ -313,6 +426,30 @@ export const TriageRes = z.object({
   red_flags: z.array(z.string()),
   disclaimer: z.string(),
   ai: AiMeta,
+});
+
+// ---------- POST /api/hospitals/info ----------
+export const HospitalInfoReq = z.object({ hospital_id: z.guid() });
+export const HospitalInfoRes = z.object({
+  hospital_id: z.guid(),
+  opd: z.array(z.object({ department: z.string(), days: z.string(), timings: z.string() })),
+  notes: z.string().nullable(),
+  source_url: z.string().nullable(),
+  fetched_at: z.string(),
+  cached: z.boolean(),
+});
+
+// ---------- POST /api/schemes/pmjay-hospitals ----------
+export const PmjayHospitalsReq = z.object({ lat: Lat, lng: Lng });
+export const PmjayHospitalsRes = z.object({
+  area: z.string().nullable(),
+  hospitals: z.array(z.object({
+    name: z.string(),
+    address: z.string().nullable(),
+    specialities: z.array(z.string()),
+    source_url: z.string().nullable(),
+  })),
+  cached: z.boolean(),
 });
 
 // ---------- GET /api/share/[token] ----------  (no auth; token in the path)
@@ -326,7 +463,7 @@ export const SharedProfile = z.object({
     name: z.string(),
     strength: z.string().nullable(),
     dose: z.string().nullable(),
-    frequency: z.string(),
+    frequency: PrescriptionItem.shape.frequency, // the DB check holds this to the prescription enum, so the card gets the same guarantee
   })),
   emergency_contacts: z.array(EmergencyContact),
 });
@@ -344,7 +481,7 @@ export const ShareMemory = z.object({
     points: z.array(z.object({ at: z.string(), value: z.number(), value2: z.number().nullable(), from_device: z.boolean().optional() })),
   })).optional(),
   medicines: z.array(z.object({
-    name: z.string(), strength: z.string().nullable(), dose: z.string().nullable(), frequency: z.string(),
+    name: z.string(), strength: z.string().nullable(), dose: z.string().nullable(), frequency: PrescriptionItem.shape.frequency,
     start: isoDate, end: isoDate.nullable(),
   })).optional(),
   adherence: z.object({                               // last 30 days, India dates
@@ -376,9 +513,8 @@ export const ChatBody = z.object({
       z
         .object({
           role: z.enum(["system", "user", "assistant"]),
-          parts: z.array(z.object({ type: z.string(), text: z.string().max(4_000).optional() }).loose()),
-        })
-        .loose(),
+          parts: z.array(z.object({ type: z.string(), text: z.string().max(4_000).optional() })).max(20),
+        }),
     )
     .min(1)
     .max(100),
@@ -423,10 +559,16 @@ export type ApiErrorBody = z.infer<typeof ApiErrorBody>;
 export type LabFlag = z.infer<typeof LabFlag>;
 export type EmergencyContact = z.infer<typeof EmergencyContact>;
 export type CarePlanMeal = z.infer<typeof CarePlanMeal>;
+export type PriceSource = z.infer<typeof PriceSource>;
+export type PriceQuote = z.infer<typeof PriceQuote>;
+export type SourceStatus = z.infer<typeof SourceStatus>;
 export type Hospital = z.infer<typeof Hospital>;
 export type PrescriptionItem = z.infer<typeof PrescriptionItem>;
 export type LabValue = z.infer<typeof LabValue>;
 export type SourceLink = z.infer<typeof SourceLink>;
+export type MedicinesCompareReq = z.infer<typeof MedicinesCompareReq>;
+export type LabsCompareReq = z.infer<typeof LabsCompareReq>;
+export type LabsCompareRes = z.infer<typeof LabsCompareRes>;
 export type BloodGroup = z.infer<typeof BloodGroup>;
 export type BloodComponent = z.infer<typeof BloodComponent>;
 export type BloodSearchReq = z.infer<typeof BloodSearchReq>;
@@ -446,6 +588,8 @@ export type AgentProposal = z.infer<typeof AgentProposal>;
 export type AgentProposalsRes = z.infer<typeof AgentProposalsRes>;
 export type AgentDecideReq = z.infer<typeof AgentDecideReq>;
 export type AgentDecideRes = z.infer<typeof AgentDecideRes>;
+export type CareAgentLoopRes = z.infer<typeof CareAgentLoopRes>;
+export type MissedDoseCheckRes = z.infer<typeof MissedDoseCheckRes>;
 export type Plan = z.infer<typeof Plan>;
 export type PlansRes = z.infer<typeof PlansRes>;
 export type JoinWaitlistReq = z.infer<typeof JoinWaitlistReq>;
@@ -460,6 +604,11 @@ export type LabValueCorrectReq = z.infer<typeof LabValueCorrectReq>;
 export type LabValueCorrectRes = z.infer<typeof LabValueCorrectRes>;
 export type Language = z.infer<typeof Language>;
 export type AiMeta = z.infer<typeof AiMeta>;
+export type BasketItemInput = z.infer<typeof BasketItemInput>;
+export type BasketCompareReq = z.infer<typeof BasketCompareReq>;
+export type BasketLine = z.infer<typeof BasketLine>;
+export type PharmacyBasket = z.infer<typeof PharmacyBasket>;
+export type BasketCompareRes = z.infer<typeof BasketCompareRes>;
 export type CarePlan = z.infer<typeof CarePlan>;
 export type CarePlanStatus = z.infer<typeof CarePlanStatus>;
 export type GenerateCarePlanReq = z.infer<typeof GenerateCarePlanReq>;
@@ -469,6 +618,10 @@ export type Interaction = z.infer<typeof Interaction>;
 export type InteractionsRes = z.infer<typeof InteractionsRes>;
 export type TriageReq = z.infer<typeof TriageReq>;
 export type TriageRes = z.infer<typeof TriageRes>;
+export type HospitalInfoReq = z.infer<typeof HospitalInfoReq>;
+export type HospitalInfoRes = z.infer<typeof HospitalInfoRes>;
+export type PmjayHospitalsReq = z.infer<typeof PmjayHospitalsReq>;
+export type PmjayHospitalsRes = z.infer<typeof PmjayHospitalsRes>;
 export type SharedProfile = z.infer<typeof SharedProfile>;
 export type ShareScope = z.infer<typeof ShareScope>;
 export type ShareMemory = z.infer<typeof ShareMemory>;

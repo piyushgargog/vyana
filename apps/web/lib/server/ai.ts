@@ -3,8 +3,9 @@ import { NoObjectGeneratedError, Output, generateText, type ModelMessage } from 
 import type { z } from "zod";
 import type { AiMeta, SourceLink } from "@vyana/shared";
 import { upstream } from "./errors";
-import { POOL_KEY, getModel, isLlmMock, modelName, type DataClass, type ModelKind } from "./llm";
+import { POOL_KEY, getModel, modelName, type DataClass, type ModelKind } from "./llm";
 import { log } from "./log";
+import { isLlmMock } from "./mock";
 import { supabaseAdmin } from "./supabase-admin";
 
 /**
@@ -42,6 +43,12 @@ export interface RunAiResult<T> {
   ai: AiMeta;
   /** The ai_runs row, or null when it couldn't be written. */
   runId: string | null;
+}
+
+/** The one `AiMeta` stamp (issue #543): the run id is included only when the caller passes it (a run row exists). */
+export function aiMeta(model: string, promptVersion: string, runId?: string | null): AiMeta {
+  const meta: AiMeta = { model, prompt_version: promptVersion, generated_at: new Date().toISOString() };
+  return runId === undefined ? meta : { ...meta, run_id: runId };
 }
 
 /** Sent to the user when the model's answer can't be used: never a half-guess (PLAN §2A rule 2). */
@@ -121,13 +128,15 @@ export async function startAiRun(input: RunRecord, kind: ModelKind): Promise<str
 
 export async function finishAiRun(
   runId: string | null,
-  result: { output: unknown; sources: SourceLink[]; status: AiRunStatus; usage?: AiUsage },
+  result: { output: unknown; sources: SourceLink[]; status: AiRunStatus; usage?: AiUsage; model?: string | null },
 ): Promise<void> {
   if (!runId) return;
   try {
     const { error } = await supabaseAdmin()
       .from("ai_runs")
-      .update({ output_json: result.output, sources: result.sources, status: result.status, ...(result.usage ?? {}) })
+      // `model` corrects the row when the stream fell back: startAiRun only knew the primary (ADR-056). An
+      // explicit null clears it instead: no step of the stream succeeded, so no model answered the reply.
+      .update({ output_json: result.output, sources: result.sources, status: result.status, ...(result.model !== undefined ? { model: result.model } : {}), ...(result.usage ?? {}) })
       .eq("id", runId);
     if (error) throw error;
   } catch {
@@ -148,5 +157,5 @@ export async function runAi<T>(input: RunAiInput<T>): Promise<RunAiResult<T>> {
   const latency = Date.now() - started;
   const runId = await recordRun(input, model, object, status, { provider: providerOf(model), ...out.tokens, latency_ms: latency });
   log({ event: "ai_run", feature: input.feature, model, status, duration_ms: latency });
-  return { object, ai: { model, prompt_version: input.promptVersion, generated_at: new Date().toISOString(), run_id: runId }, runId };
+  return { object, ai: aiMeta(model, input.promptVersion, runId), runId };
 }
