@@ -75,6 +75,7 @@ export const NOT_EXPORTED: Record<string, string> = {
   rate_limits: "counters of the per-user API limits (migration 0012), no health or personal content",
   missed_dose_alerts: "delivery bookkeeping of the alert push; the doses themselves are in dose_logs",
   late_dose_pushes: "delivery bookkeeping of the late-dose nudge; the doses themselves are in dose_logs",
+  price_observations: "prices a source showed at a time, for the price layer; not tied to a user",
   hospitals: "public information",
   departments: "public information",
   price_quotes: "public prices, not tied to a user",
