@@ -69,19 +69,23 @@ export const RATE_LIMITS = {
   ai_document: { windowSeconds: 60 * 60, max: 10 },
   /** Care plan, symptom check and interaction check. */
   ai_other: { windowSeconds: 60 * 60, max: 20 },
-  /** Anything that starts a web agent or a live-web search for the user. */
+  /** Browser-agent routes (basket, labs, OPD info, PM-JAY): slow, queued, and expensive. */
   agent: { windowSeconds: 60 * 60, max: 10 },
   /** Reading a public source for the user (blood bank stock): cached, cheap, but polite to the source. */
   lookup: { windowSeconds: 10 * 60, max: 20 },
+  /** Doctor registration and admin checks: a doctor's own flow, kept apart from blood search (issue #787). */
+  verify: { windowSeconds: 10 * 60, max: 20 },
   /** Nearby emergency hospitals. SOS itself is never limited. */
   public: { windowSeconds: 10 * 60, max: 30 },
+  /** Downloading your own data: the heaviest read in the app, so a low envelope — a real download is one or two calls. */
+  data_export: { windowSeconds: 60 * 60, max: 5 },
 } as const;
 export type RateLimitBucket = keyof typeof RATE_LIMITS;
 
 /** A bucket with its name, for `withRoute`'s `rateLimit` option. */
 export const rateLimitOf = (bucket: RateLimitBucket) => ({ bucket, ...RATE_LIMITS[bucket] });
 
-/** Which routes (without `/api/`) are limited, and in which bucket. The routes that start a job (blood search) are limited; polling a job is not. */
+/** Which routes (without `/api/`) are limited, and in which bucket. The routes that start a job (basket, labs) are limited; polling a job is not. */
 export const RATE_LIMITED_ROUTES: Record<string, RateLimitBucket> = {
   "assistant/chat": "ai_chat",
   "prescriptions/extract": "ai_document",
@@ -90,7 +94,12 @@ export const RATE_LIMITED_ROUTES: Record<string, RateLimitBucket> = {
   "care-plan": "ai_other",
   triage: "ai_other",
   "medicines/interactions": "ai_other",
+  "prescriptions/basket": "agent",
+  "labs/compare": "agent",
   "blood/search": "lookup",
-  "doctors/verify": "lookup",
+  "doctors/verify": "verify",
+  "hospitals/info": "agent",
+  "schemes/pmjay-hospitals": "agent",
   "emergency/nearby": "public",
+  "me/export": "data_export",
 };

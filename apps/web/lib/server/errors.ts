@@ -42,6 +42,7 @@ export interface RouteContext {
   requestId: string;
   userId?: string;
   cache?: "hit" | "miss";
+  tinyfishCalls: number;
   /** The route's rate limit, set by withRoute from its `rateLimit` option. */
   rateLimit?: RateLimit;
   /** Set once the call has been counted, so a second count in the same request is a no-op. */
@@ -58,6 +59,10 @@ function errorResponse(code: ErrorCode, message: string, status: number, request
 function isTimeout(err: unknown): boolean {
   return err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
 }
+
+/** True when the database refused a save as a duplicate (Postgres 23505). */
+export const isUniqueViolation = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505";
 
 /**
  * Maps any thrown error to the documented error shape (SPEC §0). `headers` adds headers the caller must keep on
@@ -77,7 +82,7 @@ export function toErrorResponse(err: unknown, requestId: string, headers: Record
  * Wraps a route handler: catches errors, maps them to `ApiErrorBody` and writes one log line per request.
  *
  * ```ts
- * export const POST = withRoute("care-plan", async (req, ctx) => { ... });
+ * export const POST = withRoute("prescriptions/basket", async (req, ctx) => { ... });
  * ```
  *
  * With `rateLimit` the route counts as a call of the signed-in user, but only once the handler says so: the handler
@@ -97,7 +102,7 @@ export interface RouteOptions {
 
 export function withRoute<P = unknown>(route: string, handler: Handler<P>, options: RouteOptions = {}) {
   return async (req: Request, params: P): Promise<Response> => {
-    const ctx: RouteContext = { requestId: newRequestId(), rateLimit: options.rateLimit };
+    const ctx: RouteContext = { requestId: newRequestId(), tinyfishCalls: 0, rateLimit: options.rateLimit };
     const started = Date.now();
     let res: Response;
     let error: unknown;
@@ -114,6 +119,7 @@ export function withRoute<P = unknown>(route: string, handler: Handler<P>, optio
       status: res.status,
       duration_ms: Date.now() - started,
       cache: ctx.cache,
+      tinyfish_calls: ctx.tinyfishCalls,
       // Unexpected errors keep their class name for debugging; the message may hold data, so it is not logged.
       error: error && !(error instanceof AppError) && !(error instanceof ZodError) ? (error as Error).name ?? "Error" : undefined,
     });
@@ -140,11 +146,28 @@ export async function enforceRateLimit(req: Request, ctx: RouteContext): Promise
   if (verdict && !verdict.allowed) throw rateLimited(verdict.retryAfterSeconds);
 }
 
-/** Reads and validates a JSON body. Invalid JSON or schema → 400 `BAD_REQUEST`. */
+/** A body over this size is rejected before it is parsed. Every POST schema is tiny (ids, short texts, a file
+ * path) except chat history, which realistically stays far below this: no route needs a megabyte of JSON, so a
+ * single caller cannot make the server parse and hold an unbounded body inside their rate-limit quota. */
+export const MAX_REQUEST_BODY_CHARS = 1_000_000;
+
+/** 413 for a body over MAX_REQUEST_BODY_CHARS. */
+export const payloadTooLarge = (message = "Request body is too large") => new AppError("PAYLOAD_TOO_LARGE", message, 413);
+
+/** Reads and validates a JSON body. Oversized → 413 `PAYLOAD_TOO_LARGE`; invalid JSON or schema → 400 `BAD_REQUEST`. */
 export async function parseBody<T>(req: Request, schema: { parse(data: unknown): T }): Promise<T> {
+  const declared = req.headers.get("content-length");
+  if (declared !== null && Number(declared) > MAX_REQUEST_BODY_CHARS) throw payloadTooLarge();
+  let text: string;
+  try {
+    text = await req.text();
+  } catch {
+    throw badRequest("Request body must be valid JSON");
+  }
+  if (text.length > MAX_REQUEST_BODY_CHARS) throw payloadTooLarge();
   let data: unknown;
   try {
-    data = await req.json();
+    data = JSON.parse(text);
   } catch {
     throw badRequest("Request body must be valid JSON");
   }
