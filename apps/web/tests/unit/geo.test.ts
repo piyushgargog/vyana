@@ -14,7 +14,7 @@ describe("reverseGeocode", () => {
     expect(await reverseGeocode(28.64, 77.29)).toBe("Preet Vihar, Delhi");
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("nominatim.openstreetmap.org/reverse");
-    expect((init.headers as Record<string, string>)["User-Agent"]).toBe("vyana-health/1.0");
+    expect((init.headers as Record<string, string>)["User-Agent"]).toBe("Vyana/1.2 (+https://vyanahealth.app; patient health app; reverse geocoding)");
   });
 
   it("returns null on failure and makes no call in mock mode", async () => {
@@ -26,5 +26,12 @@ describe("reverseGeocode", () => {
     vi.stubGlobal("fetch", spy);
     expect(await reverseGeocode(28.6, 77.2)).toBe("[mock] Preet Vihar, Delhi");
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the Nominatim answer is over the cap", async () => {
+    vi.stubEnv("WEB_MOCK", "0");
+    const huge = JSON.stringify({ address: { suburb: "Preet Vihar", city: "Delhi" }, padding: "x".repeat(200_000) });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(huge, { status: 200, headers: { "content-type": "application/json" } })));
+    expect(await reverseGeocode(28.64, 77.29)).toBeNull();
   });
 });

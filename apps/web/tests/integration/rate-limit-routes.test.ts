@@ -24,7 +24,7 @@ vi.mock("@/lib/server/supabase-admin", () => ({
   requireEnv: (name: string) => process.env[name] ?? "",
 }));
 
-const { withRoute } = await import("@/lib/server/errors");
+const { badRequest, enforceRateLimit, forbidden, withRoute } = await import("@/lib/server/errors");
 const { requireUser } = await import("@/lib/server/auth");
 
 const ran = vi.fn();
@@ -32,8 +32,24 @@ const LIMITED = withRoute(
   "test/limited",
   async (req, ctx) => {
     const { user } = await requireUser(req); // a route asks again: the answer is remembered for this request
+    await enforceRateLimit(req, ctx); // after the body parses and the role check passes, before the work
     ran(ctx.userId, user.id);
     return Response.json({ ok: true });
+  },
+  { rateLimit: rateLimitOf("ai_other") },
+);
+// A handler that fails validation (400) or the role check (403) before it ever counts the call.
+const BAD = withRoute(
+  "test/bad",
+  async () => {
+    throw badRequest();
+  },
+  { rateLimit: rateLimitOf("ai_other") },
+);
+const FORBIDDEN_ROUTE = withRoute(
+  "test/forbidden",
+  async () => {
+    throw forbidden();
   },
   { rateLimit: rateLimitOf("ai_other") },
 );
@@ -56,7 +72,7 @@ const counter = (over: Partial<{ allowed: boolean; remaining: number; seconds: n
 
 beforeEach(() => {
   vi.stubEnv("LLM_MOCK", "");
-  vi.stubEnv("WEB_MOCK", "");
+  vi.stubEnv("TINYFISH_MOCK", "");
   getUser.mockReset().mockImplementation(async (token: string) =>
     token === VALID ? { data: { user: { id: USER_ID, email: "patient@vyana.test" } }, error: null } : { data: { user: null }, error: new Error("invalid JWT") },
   );
@@ -75,6 +91,27 @@ describe("a route with a rate limit", () => {
   it("asks Supabase who the caller is once, not once for the limit and once for the handler", async () => {
     await LIMITED(request(`Bearer ${VALID}`), undefined);
     expect(getUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("never counts a request that ends in 400 or 403: the counter is not touched", async () => {
+    expect((await BAD(request(`Bearer ${VALID}`), undefined)).status).toBe(400);
+    expect((await FORBIDDEN_ROUTE(request(`Bearer ${VALID}`), undefined)).status).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("counts once even when the handler calls the counter twice", async () => {
+    const twice = withRoute(
+      "test/twice",
+      async (req, ctx) => {
+        await requireUser(req);
+        await enforceRateLimit(req, ctx);
+        await enforceRateLimit(req, ctx);
+        return Response.json({ ok: true });
+      },
+      { rateLimit: rateLimitOf("ai_other") },
+    );
+    expect((await twice(request(`Bearer ${VALID}`), undefined)).status).toBe(200);
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 
   it("answers 429 over the limit, with a plain message and Retry-After, and never runs the handler", async () => {
@@ -145,7 +182,9 @@ describe("the routes of the app", () => {
     // withRoute("name", ...) or withRoute<RouteContext<"/api/x/[id]">>("name", ...)
     const name = /withRoute(?:<[\s\S]*?>>)?\(\s*"([^"]+)"/.exec(source)?.[1] ?? "";
     const bucket = /rateLimit:\s*rateLimitOf\("([a-z_]+)"\)/.exec(source)?.[1] ?? null;
-    return { file: relative(API, file).replaceAll("\\", "/"), name, bucket };
+    // A limited route counts the call after the body parses and the role check passes (issue #853).
+    const counts = /await enforceRateLimit\(req, ctx\);/.test(source);
+    return { file: relative(API, file).replaceAll("\\", "/"), name, bucket, counts };
   });
 
   it("are all read (every route file uses withRoute)", () => {
@@ -158,12 +197,16 @@ describe("the routes of the app", () => {
     expect(limited).toEqual(RATE_LIMITED_ROUTES);
   });
 
+  it("count the call in the handler, after validation and before the work", () => {
+    for (const f of found.filter((f) => f.bucket)) expect(f.counts, f.file).toBe(true);
+  });
+
   it("only name buckets that exist", () => {
     for (const f of found) if (f.bucket) expect(Object.keys(RATE_LIMITS), f.file).toContain(f.bucket);
   });
 
   it("never limit SOS, polling a job, the account, the share page, the cron job or the webhook", () => {
-    for (const name of ["emergency/sos", "blood/search/[job_id]", "me", "me/export", "share/[token]", "cron/missed-doses"]) {
+    for (const name of ["emergency/sos", "labs/compare/[job_id]", "prescriptions/basket/[job_id]", "me", "share/[token]", "cron/missed-doses"]) {
       const f = found.find((x) => x.name === name);
       expect(f, name).toBeDefined();
       expect(f?.bucket, name).toBeNull();

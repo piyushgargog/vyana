@@ -21,7 +21,8 @@ export interface AuthedUser {
   sb: SupabaseClient;
 }
 
-function bearerToken(req: Request): string | null {
+/** The access token of an `Authorization: Bearer <token>` header, or null when it is missing or not a bearer token. */
+export function bearerToken(req: Request): string | null {
   const header = req.headers.get("authorization");
   if (!header) return null;
   const [scheme, token] = header.split(" ");
@@ -48,6 +49,7 @@ async function authenticate(req: Request): Promise<AuthedUser> {
   const token = bearerToken(req);
   if (!token) throw unauthorized();
 
+  // Only the service-role key turns a bearer token into a user, so the check runs as admin.
   const { data, error } = await supabaseAdmin().auth.getUser(token);
   if (error || !data.user) throw unauthorized("Your session has expired. Sign in again.");
 
@@ -106,8 +108,8 @@ export function lastSignInSeconds(accessToken: string): number | null {
  * asks for the password again and retries.
  */
 export function requireRecentLogin(req: Request, now: Date = new Date()): void {
-  const [scheme, token] = (req.headers.get("authorization") ?? "").split(" ");
-  const at = scheme?.toLowerCase() === "bearer" && token ? lastSignInSeconds(token) : null;
+  const token = bearerToken(req);
+  const at = token ? lastSignInSeconds(token) : null;
   if (at === null || now.getTime() / 1000 - at > RECENT_LOGIN_MINUTES * 60) {
     throw forbidden("For your safety, sign in again to delete your account.");
   }
