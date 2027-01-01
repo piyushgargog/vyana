@@ -1,9 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { DEFAULT_TIMES, PrescriptionItem, isoDate, type PrescriptionExtractRes } from "@vyana/shared";
+import { DEFAULT_TIMES, PrescriptionItem, isoDate, istDayOf, type PrescriptionExtractRes } from "@vyana/shared";
 import { runAi } from "./ai";
-import { istDate } from "./dates";
 import { checkUploadPath, downloadUpload, readDocumentText } from "./documents";
 import { RX_EXTRACT_PROMPT_VERSION, RX_EXTRACT_SYSTEM, rxExtractPrompt } from "./prompts/documents";
 import { redact, restore } from "./safety/redact";
@@ -270,7 +269,7 @@ export async function extractPrescription(
   });
 
   const { text, map } = redact(doc.text, { knownNames: user.fullName ? [user.fullName] : [] });
-  const today = istDate(new Date());
+  const today = istDayOf(new Date().toISOString());
   const { object, ai } = await runAi({
     feature: "rx_extract",
     kind: "text",
