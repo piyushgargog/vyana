@@ -10,7 +10,7 @@ import {
   runMissedDoseCheck,
   type CareItem,
 } from "@/lib/server/data/missed-doses";
-import { istDate } from "@/lib/server/dates";
+import { istDayOf } from "@vyana/shared";
 import type { PushMessage, PushResult } from "@/lib/server/push";
 
 const iso = (s: string) => new Date(s);
@@ -31,8 +31,14 @@ describe("India time", () => {
     expect(istInstant("2026-10-12", "09:00").toISOString()).toBe("2026-10-12T03:30:00.000Z");
     expect(istInstant("2026-10-12", "00:15").toISOString()).toBe("2026-10-11T18:45:00.000Z");
     expect(istTime(iso("2026-10-12T03:30:00Z"))).toBe("09:00");
-    expect(istDate(iso("2026-10-12T20:00:00Z"))).toBe("2026-10-13"); // 01:30 the next morning in India
-    expect(istDate(iso("2026-10-12T18:29:00Z"))).toBe("2026-10-12");
+    expect(istDayOf(iso("2026-10-12T20:00:00Z").toISOString())).toBe("2026-10-13"); // 01:30 the next morning in India
+    expect(istDayOf(iso("2026-10-12T18:29:00Z").toISOString())).toBe("2026-10-12");
+  });
+
+  it("rejects malformed times instead of rolling them over (#658)", () => {
+    expect(() => istInstant("2026-10-12", "99:99")).toThrow(RangeError);
+    expect(() => istInstant("2026-10-12", "24:00")).toThrow(RangeError);
+    expect(() => istInstant("2026-10-12", "ab:cd")).toThrow(RangeError);
   });
 });
 
@@ -57,6 +63,11 @@ describe("listOverdueDoses", () => {
     expect(due.map((d) => d.due.toISOString())).toEqual([ist("2026-10-12 21:00").toISOString()]);
   });
 
+  it("skips a malformed time with a log instead of dropping the whole check (#658)", () => {
+    const due = listOverdueDoses([item({ times: ["09:00", "99:99", "ab:cd"] })], ist("2026-10-12 10:00"));
+    expect(due.map((d) => istTime(d.due))).toEqual(["09:00"]);
+  });
+
   it("respects the start and end date and skips as-needed medicines", () => {
     const now = ist("2026-10-12 10:30");
     expect(listOverdueDoses([item({ start_date: "2026-10-13" })], now)).toHaveLength(0);
@@ -76,13 +87,30 @@ describe("findMissedDoses", () => {
     expect(r.missed.map((m) => m.item_id)).toEqual(["i-1"]);
   });
 
-  it("does not count a dose with a taken or skipped log within 30 minutes", () => {
+  it("does not count a dose with a taken or skipped log for that same time, allowing a few minutes for clock skew", () => {
     const log = (minutes: number, status = "taken") => ({ item_id: "i-1", scheduled_for: new Date(dueAt.getTime() + minutes * 60_000).toISOString(), status });
     expect(findMissedDoses([item()], [log(0, "skipped")], [], now).missed).toHaveLength(0);
     expect(findMissedDoses([item()], [log(0)], [], now).missed).toHaveLength(0);
-    expect(findMissedDoses([item()], [log(-30)], [], now).missed).toHaveLength(0);
-    expect(findMissedDoses([item()], [log(30)], [], now).missed).toHaveLength(0);
-    expect(findMissedDoses([item()], [log(31)], [], now).missed).toHaveLength(1);
+    expect(findMissedDoses([item()], [log(-5)], [], now).missed).toHaveLength(0);
+    expect(findMissedDoses([item()], [log(5)], [], now).missed).toHaveLength(0);
+    expect(findMissedDoses([item()], [log(6)], [], now).missed).toHaveLength(1);
+    expect(findMissedDoses([item()], [log(30)], [], now).missed).toHaveLength(1);
+  });
+
+  it("a taken log for a later dose does not clear an earlier dose of the same medicine", () => {
+    const twoDoses = item({ times: ["09:00", "09:30"] });
+    const laterLog = { item_id: "i-1", scheduled_for: ist("2026-10-12 09:30").toISOString(), status: "taken" };
+    const r = findMissedDoses([twoDoses], [laterLog], [], now);
+    expect(r.missed).toHaveLength(1);
+    expect(r.missed[0].due.toISOString()).toBe(ist("2026-10-12 09:00").toISOString());
+  });
+
+  it("an exact log belongs to its own dose when two doses are five minutes apart", () => {
+    const twoDoses = item({ times: ["09:00", "09:05"] });
+    const laterLog = { item_id: "i-1", scheduled_for: ist("2026-10-12 09:05").toISOString(), status: "taken" };
+    const r = findMissedDoses([twoDoses], [laterLog], [], now);
+    expect(r.missed).toHaveLength(1);
+    expect(r.missed[0].due.toISOString()).toBe(ist("2026-10-12 09:00").toISOString());
   });
 
   it("still counts a dose the patient logged as missed, so the caregiver hears about it", () => {
@@ -121,12 +149,16 @@ function memoryDb(seed: Record<string, Row[]>) {
       let op: "select" | "delete" | "upsert" = "select";
       let upserts: Row[] = [];
       let ignoreDuplicates = false;
+      let rangeFrom = 0;
+      let rangeTo = Number.POSITIVE_INFINITY;
       const same = (a: Row, b: Row) => a.item_id === b.item_id && time(a.scheduled_for) === time(b.scheduled_for);
       const chain = {
         select: () => chain,
         eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), chain),
         in: (c: string, list: unknown[]) => (filters.push((r) => list.includes(r[c])), chain),
         gte: (c: string, v: unknown) => (filters.push((r) => time(r[c]) >= time(v)), chain),
+        order: () => chain,
+        range: (from: number, to: number) => ((rangeFrom = from), (rangeTo = to), chain),
         delete: () => ((op = "delete"), chain),
         upsert: (rows: Row[], opts: { ignoreDuplicates?: boolean }) => ((op = "upsert"), (upserts = rows), (ignoreDuplicates = !!opts.ignoreDuplicates), chain),
         then: (resolve: (v: { data: Row[] | null; error: null }) => unknown) => {
@@ -148,7 +180,13 @@ function memoryDb(seed: Record<string, Row[]>) {
             }
             return resolve({ data: inserted, error: null });
           }
-          return resolve({ data: table(name).filter((r) => filters.every((f) => f(r))).map((r) => ({ ...r })), error: null });
+          return resolve({
+            data: table(name)
+              .filter((r) => filters.every((f) => f(r)))
+              .slice(rangeFrom, rangeTo === Number.POSITIVE_INFINITY ? undefined : rangeTo + 1)
+              .map((r) => ({ ...r })),
+            error: null,
+          });
         },
       };
       return chain;

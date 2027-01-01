@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { TextStreamPart, ToolSet } from "ai";
 import { ReplyGuard, readyLength } from "@/lib/server/assistant/guard";
-import { historyFrom, isDoseQuestion } from "@/lib/server/assistant/chat";
+import { historyFrom, isDoseQuestion, sessionTitle, streamAnswerOf } from "@/lib/server/assistant/chat";
 import { assistantTools } from "@/lib/server/assistant/tools";
-import { isTrustedHealthUrl } from "@/lib/server/web/domains";
+import { isTrustedHealthUrl } from "@/lib/server/tinyfish/sources";
 
 type Part = TextStreamPart<ToolSet>;
 
@@ -114,6 +114,30 @@ describe("ReplyGuard", () => {
     expect(g.droppedSentences).toBe(1);
   });
 
+  it("may read the patient's own saved medicine back when it was saved in a fullwidth form", async () => {
+    const g = guardFor();
+    g.allowOwnDoses(["５００ ｍｇ"]);
+    const { shown } = await through(g, ["You take Metformin 500 mg. "]);
+    expect(shown.join("")).toBe("You take Metformin 500 mg. ");
+    expect(g.droppedSentences).toBe(0);
+  });
+
+  it("may read the patient's own saved medicine back when the reply repeats it in a fullwidth form", async () => {
+    const g = guardFor();
+    g.allowOwnDoses(["500 mg"]);
+    const { shown } = await through(g, ["You take Metformin ５００ ｍｇ. "]);
+    expect(shown.join("")).toBe("You take Metformin ５００ ｍｇ. ");
+    expect(g.droppedSentences).toBe(0);
+  });
+
+  it("still drops a fullwidth dose that is not the patient's own", async () => {
+    const g = guardFor();
+    g.allowOwnDoses(["500 mg"]);
+    const { shown } = await through(g, ["Paracetamol ６５０ ｍｇ is common. Talk to someone first."]);
+    expect(shown.join("")).toBe("Talk to someone first.");
+    expect(g.droppedSentences).toBe(1);
+  });
+
   it("keeps advice not to change a dose (only the note is added)", async () => {
     const g = guardFor();
     const { shown } = await through(g, ["Please don't double the dose on your own. "]);
@@ -185,13 +209,87 @@ describe("assistant tools", () => {
     guard.clean(`${out.results[0].url} `);
     expect(guard.removed).toEqual([]);
   });
+
+  it("caps the medicine and condition reads at 30 like the lab values read", async () => {
+    const tables: Record<string, unknown[]> = {
+      prescription_items: Array.from({ length: 35 }, (_, i) => ({ medicine_name: `Med ${i}`, strength: null, dose: null, frequency: null })),
+      conditions: Array.from({ length: 35 }, (_, i) => ({ name: `Condition ${i}`, diagnosed_on: null, active: true, source: "self" })),
+    };
+    const limits: Record<string, number | null> = {};
+    const sb = {
+      from: (table: string) => {
+        const rows = tables[table] ?? [];
+        let limit: number | null = null;
+        const q = {
+          select: () => q,
+          eq: () => q,
+          order: () => q,
+          limit: (n: number) => {
+            limit = n;
+            limits[table] = n;
+            return q;
+          },
+          then: (resolve: (value: unknown) => void) => resolve({ data: limit === null ? rows : rows.slice(0, limit), error: null }),
+        };
+        return q;
+      },
+    } as never;
+    const t = assistantTools({ userId: "u1", sb, guard: guardFor() });
+    const meds = (await t.get_my_medicines.execute!({}, opts)) as { medicines: unknown[] };
+    expect(meds.medicines).toHaveLength(30);
+    expect(limits.prescription_items).toBe(30);
+    const conds = (await t.get_my_conditions.execute!({}, opts)) as { conditions: unknown[] };
+    expect(conds.conditions).toHaveLength(30);
+    expect(limits.conditions).toBe(30);
+  });
+});
+
+describe("streamAnswerOf (what the ai_runs row records for a streamed reply)", () => {
+  const primary = "groq:main-model";
+  it("keeps the configured model for a model the pool does not track (the mock)", () => {
+    expect(streamAnswerOf(null, primary)).toEqual({ model: primary, provider: "groq" });
+  });
+  it("records no model and no provider when no step of the stream succeeded", () => {
+    expect(streamAnswerOf([], primary)).toEqual({ model: null, provider: null });
+  });
+  it("records the one model that answered every step", () => {
+    expect(streamAnswerOf([null, null], primary)).toEqual({ model: primary, provider: "groq" });
+    expect(streamAnswerOf(["groq:small-model", "groq:small-model"], primary)).toEqual({ model: "fallback:groq:small-model", provider: "groq" });
+  });
+  it("names every step's model, in order, for a mixed reply", () => {
+    expect(streamAnswerOf(["groq:small-model", null], primary)).toEqual({ model: "fallback:groq:small-model,groq:main-model", provider: "groq" });
+    expect(streamAnswerOf([null, "nvidia:big-model"], primary)).toEqual({ model: "groq:main-model,fallback:nvidia:big-model", provider: null });
+  });
 });
 
 describe("isDoseQuestion", () => {
   it("finds questions about how much, how often or changing a medicine", () => {
-    for (const q of ["How many Dolo 650 can I take in a day?", "Can I take 2 Pan 40 instead of 1?", "Insulin kitna badhana chahiye?", "Can I skip my thyroid tablet on weekends?", "दवा कितनी लेनी है?", "Should I double my metformin?"]) {
+    for (const q of ["How many Dolo 650 can I take in a day?", "Can I take 2 Pan 40 instead of 1?", "Insulin kitna badhana chahiye?", "Can I skip my thyroid tablet on weekends?", "दवा कितनी लेनी है?", "Should I double my metformin?", "Should I double my Thyronorm?", "Can I reduce my insulin?"]) {
       expect(isDoseQuestion(q), q).toBe(true);
     }
     for (const q of ["What is the Ayushman Bharat scheme?", "My HbA1c is 7.4, is that high?"]) expect(isDoseQuestion(q), q).toBe(false);
+  });
+
+  it("ignores bare change or quantity words with no medicine nearby", () => {
+    for (const q of ["How can I reduce my sugar?", "How do I double my walking?", "Kitna time lagega?", "What does dose mean?"]) {
+      expect(isDoseQuestion(q), q).toBe(false);
+    }
+  });
+});
+
+describe("sessionTitle", () => {
+  it("keeps an emoji whole when it sits across the 60 mark", () => {
+    const question = `${"a".repeat(59)}😀 and more`;
+    expect(sessionTitle(question)).toBe(`${"a".repeat(59)}😀`);
+    expect([...sessionTitle(question)].length).toBe(60);
+  });
+
+  it("caps a long question at 60 code points", () => {
+    expect(sessionTitle("a".repeat(100))).toBe("a".repeat(60));
+    expect(sessionTitle(`${"😀"}${"a".repeat(100)}`)).toBe(`${"😀"}${"a".repeat(59)}`);
+  });
+
+  it("leaves a short question unchanged", () => {
+    expect(sessionTitle("Can I take Dolo 650?")).toBe("Can I take Dolo 650?");
   });
 });
