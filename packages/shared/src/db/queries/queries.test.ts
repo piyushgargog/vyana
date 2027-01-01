@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { formatLocalDate } from "../../health/dates";
 import { fakeSupabase } from "./fakeSupabase";
 import {
   DbError,
@@ -53,7 +54,6 @@ import {
   shareUrl,
   startOfLocalDay,
   startOfNextLocalDay,
-  toLocalDate,
   trimTrailingSlashes,
   unwrap,
   unwrapOrNull,
@@ -91,10 +91,19 @@ describe("helpers", () => {
   });
 
   it("works with local calendar days", () => {
-    expect(toLocalDate(new Date(2026, 9, 5))).toBe("2026-10-05");
+    expect(formatLocalDate(new Date(2026, 9, 5))).toBe("2026-10-05");
     expect(new Date(startOfLocalDay("2026-10-05")).getDate()).toBe(5);
     expect(new Date(startOfNextLocalDay("2026-10-31")).getMonth()).toBe(10); // November
     expect(daysAgoIso(1, new Date("2026-10-12T00:00:00Z"))).toBe("2026-10-11T00:00:00.000Z");
+  });
+
+  it("startOfNextLocalDay crosses the year and February boundaries", () => {
+    const newYear = new Date(startOfNextLocalDay("2026-12-31"));
+    expect([newYear.getFullYear(), newYear.getMonth(), newYear.getDate()]).toEqual([2027, 0, 1]);
+    const nonLeap = new Date(startOfNextLocalDay("2026-02-28")); // 2026 is not a leap year
+    expect([nonLeap.getFullYear(), nonLeap.getMonth(), nonLeap.getDate()]).toEqual([2026, 2, 1]); // 1 March
+    const leap = new Date(startOfNextLocalDay("2028-02-28")); // 2028 is a leap year
+    expect([leap.getFullYear(), leap.getMonth(), leap.getDate()]).toEqual([2028, 1, 29]); // 29 February
   });
 });
 
@@ -610,6 +619,18 @@ describe("timeline", () => {
     expect(t[1]).toMatchObject({ title: "Prescription: Type 2 Diabetes", subtitle: "Dr Mehta" });
     expect(t[3]).toMatchObject({ date: "2026-07-01", title: "Lab report" });
     expect(t[4]).toMatchObject({ date: "2026-01-02", subtitle: null });
+  });
+
+  it("falls back to the India day, not the UTC day, for undated items", () => {
+    const t = buildTimeline({
+      prescriptions: [],
+      reports: [{ id: "lab-night", report_date: null, created_at: "2026-10-09T19:00:00Z", lab_name: null, summary: null }],
+      appointments: [],
+      conditions: [{ id: "cond-night", diagnosed_on: null, created_at: "2026-10-09T19:30:00Z", name: "Asthma", source: "patient" }],
+    });
+    // 19:00Z / 19:30Z on 9 Oct is 00:30 / 01:00 IST on 10 Oct.
+    expect(t.find((e) => e.id === "lab-night")).toMatchObject({ date: "2026-10-10" });
+    expect(t.find((e) => e.id === "cond-night")).toMatchObject({ date: "2026-10-10" });
   });
 
   it("loads the four sources in parallel for the signed-in patient", async () => {
