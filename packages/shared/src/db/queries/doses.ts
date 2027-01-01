@@ -3,7 +3,8 @@
 
 import { MISSED_DOSE_GRACE_MINUTES } from "../../constants";
 import type { DbDoseLog, DbPrescriptionItem } from "../types";
-import { daysAgoIso, requireUserId, toLocalDate, unwrap, type Sb } from "./helpers";
+import { formatLocalDate } from "../../health/dates";
+import { check, daysAgoIso, requireUserId, unwrap, type Sb } from "./helpers";
 
 export type DoseStatus = "taken" | "missed" | "skipped";
 
@@ -34,6 +35,24 @@ export async function logDose(sb: Sb, input: LogDoseInput): Promise<DbDoseLog> {
       )
       .select()
       .single()
+  );
+}
+
+/**
+ * Undoes a dose the patient logged themselves (issue #495): deletes the row for one medicine
+ * and due time, but only when its status is `taken` or `skipped`. A `missed` row is never
+ * removed — those are the record the missed-dose check wrote, not a tap the patient made.
+ */
+export async function undoDose(sb: Sb, input: { item_id: string; scheduled_for: string }): Promise<void> {
+  const patientId = await requireUserId(sb);
+  check(
+    await sb
+      .from("dose_logs")
+      .delete()
+      .eq("patient_id", patientId)
+      .eq("item_id", input.item_id)
+      .eq("scheduled_for", input.scheduled_for)
+      .in("status", ["taken", "skipped"])
   );
 }
 
@@ -93,7 +112,7 @@ export function listDueDoses(items: ScheduledItem[], from: Date, now: Date, grac
   const due: { item_id: string; due: Date }[] = [];
   const lastDue = now.getTime() - graceMinutes * 60 * 1000;
   for (let day = new Date(from.getFullYear(), from.getMonth(), from.getDate()); day.getTime() <= now.getTime(); day.setDate(day.getDate() + 1)) {
-    const date = toLocalDate(day);
+    const date = formatLocalDate(day);
     for (const item of items) {
       if (date < item.start_date || (item.end_date && date > item.end_date)) continue;
       for (const time of item.times) {

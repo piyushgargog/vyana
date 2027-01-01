@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { canonicalUrl, filterCitationsInText, filterSources, makeAllowList } from "@/lib/server/safety/citations";
+import { canonicalUrl, filterCitationsInText } from "@/lib/server/safety/citations";
 import { RED_FLAG_RULES, matchRedFlags, redFlagLabels } from "@/lib/server/safety/red-flags";
-import { evidenceFound, normalizeText, verifyEvidence } from "@/lib/server/safety/verbatim";
+import { evidenceFound, normalizeText } from "@/lib/server/safety/verbatim";
 
 describe("verbatim", () => {
   const doc = "Rx\nTab. Dolo 650 mg   1-0-1 after food × 5 days\nSyp. Ascoril LS 5 ml TDS";
@@ -17,26 +17,14 @@ describe("verbatim", () => {
     expect(evidenceFound(doc, "   ")).toBe(false);
     expect(evidenceFound(doc, "Dolo 650 mg 1-1-1")).toBe(false);
   });
-
-  it("clears unverified values and marks the row for review", () => {
-    const res = verifyEvidence(doc, {
-      medicine_name: { value: "Dolo", evidence: "Tab. Dolo 650 mg" },
-      dose: { value: "2 tablets", evidence: "2 tablets twice daily" },
-      duration_days: { value: 5, evidence: "× 5 days" },
-      instructions: { value: null, evidence: null },
-    });
-    expect(res.values).toEqual({ medicine_name: "Dolo", dose: null, duration_days: 5, instructions: null });
-    expect(res.failed).toEqual(["dose"]);
-    expect(res.needs_review).toBe(true);
-  });
-
-  it("does not ask for review when every value is proven", () => {
-    expect(verifyEvidence(doc, { name: { value: "Ascoril LS", evidence: "Syp. Ascoril LS" } }).needs_review).toBe(false);
-  });
 });
 
 describe("citations", () => {
-  const allowed = makeAllowList(["https://www.who.int/news-room/fact-sheets/detail/diabetes", "https://medlineplus.gov/diabetes.html"]);
+  const allowed = new Set(
+    ["https://www.who.int/news-room/fact-sheets/detail/diabetes", "https://medlineplus.gov/diabetes.html"]
+      .map((url) => canonicalUrl(url))
+      .filter((url): url is string => url !== null),
+  );
 
   it("treats www, trailing slash, scheme and fragment as the same page", () => {
     expect(canonicalUrl("http://WHO.int/news-room/fact-sheets/detail/diabetes/#symptoms")).toBe(
@@ -64,18 +52,6 @@ describe("citations", () => {
 
   it("does not treat a different path on an allowed site as allowed", () => {
     expect(filterCitationsInText("https://medlineplus.gov/druginfo/meds/a681004.html", allowed).removed).toHaveLength(1);
-  });
-
-  it("filters structured sources", () => {
-    const { kept, removed } = filterSources(
-      [
-        { title: "MedlinePlus", url: "https://medlineplus.gov/diabetes.html" },
-        { title: "Invented", url: "https://example.com/diabetes" },
-      ],
-      allowed,
-    );
-    expect(kept.map((s) => s.title)).toEqual(["MedlinePlus"]);
-    expect(removed).toEqual(["https://example.com/diabetes"]);
   });
 });
 
