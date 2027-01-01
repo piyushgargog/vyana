@@ -1,6 +1,9 @@
 // packages/shared/src/health/dates.ts
 // Local calendar-day helpers for the reminder planners (pure, no I/O). Owner: Vaibhav Parmar
 
+/** One day in milliseconds, the single spelling every day length in the codebase uses. */
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Strict check for a `YYYY-MM-DD` date: the shape, a month from 1 to 12, and a day that exists in
  * that month and year (29 Feb only in a leap year). `new Date` alone rolls an out of range month or
@@ -54,7 +57,7 @@ export function monthsAgo(date: string, months: number): string {
 export function daysBetween(from: string, to: string): number {
   const a = parseLocalDate(from);
   const b = parseLocalDate(to);
-  return Math.round((b.getTime() - a.getTime()) / (24 * 60 * 60 * 1000));
+  return Math.round((b.getTime() - a.getTime()) / DAY_MS);
 }
 
 /** A strict `HH:MM` (24h) time, or null when the text is not one. `99:99`, `24:00`, `ab:cd` and `9:00` are all rejected instead of rolling over into another day or becoming Invalid Date. */

@@ -1,12 +1,11 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { nextIstMidnight } from "@vyana/shared";
+import { DAY_MS, nextIstMidnight } from "@vyana/shared";
 import { AppError, rateLimited } from "./errors";
 import { log } from "./log";
 import { firstRow } from "./rpc";
 
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Seconds from `now` until the next 00:00 in Asia/Kolkata (UTC+5:30, no daylight saving), at least 1. */
 export function secondsUntilIstMidnight(now: Date = new Date()): number {
