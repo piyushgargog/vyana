@@ -1,7 +1,7 @@
 import { MeExportRes, rateLimitOf } from "@vyana/shared";
 import { requireUser } from "@/lib/server/auth";
 import { exportMyData } from "@/lib/server/data/account";
-import { jsonRes, NO_STORE, withRoute } from "@/lib/server/errors";
+import { enforceRateLimit, jsonRes, NO_STORE, withRoute } from "@/lib/server/errors";
 import { supabaseAdmin } from "@/lib/server/supabase-admin";
 
 export const maxDuration = 60;
@@ -10,6 +10,7 @@ export const maxDuration = 60;
 export const GET = withRoute("me/export", async (req, ctx) => {
   const { user } = await requireUser(req);
   ctx.userId = user.id;
+  await enforceRateLimit(req, ctx);
   const res = await exportMyData(supabaseAdmin(), user);
   const today = new Date().toISOString().slice(0, 10);
   return jsonRes(MeExportRes, res, {
