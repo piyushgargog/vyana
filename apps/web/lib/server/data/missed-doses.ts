@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MISSED_DOSE_GRACE_MINUTES, istDayOf } from "@vyana/shared";
+import { MISSED_DOSE_GRACE_MINUTES, istDayOf, parseTimeOfDay } from "@vyana/shared";
+import { log } from "../log";
 import type { PushMessage, PushResult } from "../push";
 
 /**
@@ -48,10 +49,12 @@ export interface DueDose {
   due: Date;
 }
 
-/** The moment `HH:MM` on `date` (`YYYY-MM-DD`) in India. */
+/** The moment `HH:MM` on `date` (`YYYY-MM-DD`) in India. Throws on a malformed time; callers with untrusted times must check `parseTimeOfDay` first. */
 export function istInstant(date: string, time: string): Date {
+  const parsed = parseTimeOfDay(time);
+  if (!parsed) throw new RangeError(`Invalid time: ${time}`);
   const [y, m, d] = date.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d, Number(time.slice(0, 2)), Number(time.slice(3, 5))) - IST_OFFSET_MINUTES * MINUTE);
+  return new Date(Date.UTC(y, m - 1, d, parsed.hours, parsed.minutes) - IST_OFFSET_MINUTES * MINUTE);
 }
 
 /** `HH:MM` in India for a moment. */
@@ -72,6 +75,12 @@ export function listOverdueDoses(items: CareItem[], now: Date): DueDose[] {
     for (const item of items) {
       if (date < item.start_date || (item.end_date && date > item.end_date)) continue;
       for (const time of item.times) {
+        // A malformed time is skipped with a log, not treated as due: a rolled over time never lands in the
+        // grace window, so that medicine would never raise a missed dose alert.
+        if (!parseTimeOfDay(time)) {
+          log({ event: "missed_dose_bad_time", item_id: item.id, time });
+          continue;
+        }
         const due = istInstant(date, time);
         if (due.getTime() > oldest && due.getTime() <= newest) out.push({ item_id: item.id, patient_id: item.patient_id, due });
       }
@@ -133,8 +142,8 @@ const ROW_PAGE = 1000;
 
 /**
  * Runs a query for many ids, `CHUNK` ids per request (a long `in (...)` list overflows a URL), and joins the
- * rows. Each chunk is itself paged `ROW_PAGE` rows at a time — an id chunk can hold more rows than one
- * PostgREST response returns — so `query` takes the row range as well and must order stably, or pages
+ * rows. Each chunk is itself paged `ROW_PAGE` rows at a time â€” an id chunk can hold more rows than one
+ * PostgREST response returns â€” so `query` takes the row range as well and must order stably, or pages
  * could overlap or skip rows.
  */
 export async function readChunked<T>(
