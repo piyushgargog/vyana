@@ -24,8 +24,11 @@ create table public.weekly_summaries (
 );
 alter table public.weekly_summaries enable row level security;
 
--- An active caregiver link, and the patient has an unrevoked, unexpired share link whose
--- scopes include adherence — the scope this summary is made of.
+-- Privacy rule: caregiver reads are restricted strictly to explicit caregiver-scoped sharing.
+-- `share_links` rows are bearer URLs addressed to no one in particular, so a live adherence
+-- share link must never unlock `weekly_summaries` for every linked caregiver. Until
+-- `care_links` carries an explicit caregiver-scoped adherence permission column, only the
+-- patient reads their own weekly summaries.
 create or replace function public.caregiver_can_read_weekly(p uuid)
 returns boolean
 language sql
@@ -33,15 +36,12 @@ stable
 security definer
 set search_path = public
 as $$
-  select public.is_caregiver_of(p) and exists (
-    select 1 from public.share_links s
-    where s.patient_id = p and not s.revoked and s.expires_at > now()
-      and 'adherence' = any (s.scopes)
-  );
+  select false;
 $$;
 
--- The patient reads their own rows; a caregiver reads a row only when the patient shared
--- the adherence scope with them (the helper above). Writes are the fill function's alone.
+-- The patient reads their own rows; caregiver reads stay closed until explicit caregiver
+-- adherence sharing exists on `care_links` (see caregiver_can_read_weekly above). Writes
+-- are the fill function's alone.
 create policy "weekly_summaries_select_own" on public.weekly_summaries
   for select to authenticated using ((select auth.uid()) = patient_id);
 create policy "weekly_summaries_select_caregiver" on public.weekly_summaries

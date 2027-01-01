@@ -100,7 +100,7 @@ Two cases. **They were not rehearsed**: do the first rehearsal on a scratch Supa
 
 ## Rate limits
 
-The AI routes count each signed-in user's calls (table `rate_limits`, function `hit_rate_limit`, migration 0012). Over the limit the API answers `429 RATE_LIMITED` with a `Retry-After` header; the apps show the wait. If the counter itself fails or takes more than 2 seconds, the request goes through (fail open) and `rate_limit_check_failed` is logged. SOS is never limited, and mock runs (`LLM_MOCK=1`, `WEB_MOCK=1`) are not counted.
+The AI and web-agent routes count each signed-in user's calls (table `rate_limits`, function `hit_rate_limit`, migration 0012). Over the limit the API answers `429 RATE_LIMITED` with a `Retry-After` header; the apps show the wait. If the counter itself fails or takes more than 2 seconds, the request goes through (fail open) and `rate_limit_check_failed` is logged. SOS is never limited, and mock runs (`LLM_MOCK=1`, `TINYFISH_MOCK=1`) are not counted.
 
 To let an account run without limits (the safety eval, the prewarm, recording the demo), put its user id in `RATE_LIMIT_EXEMPT_USER_IDS` in `apps/web/.env.production` (comma separated), then run the deploy command. Each exempt call logs `rate_limit_exempt` without the id. Remove the id afterwards.
 
@@ -136,6 +136,20 @@ select public.schedule_weekly_summaries();
 ```
 
 That creates the job `weekly-summaries-nightly` (20:30 UTC, 02:00 IST), which recomputes the current and previous weeks in `weekly_summaries`. To stop it: `select public.unschedule_weekly_summaries();`
+
+## Switching review-request expiry on
+
+Migration 0028 prepares the nightly expiry of doctor review requests (issue #498) but does not start it. When the review flow goes live, run in the SQL editor:
+
+```sql
+select public.schedule_review_expiry();
+```
+
+That creates the job `review-requests-expiry` (21:00 UTC, 02:30 IST), which runs `expire_review_requests()` directly in the database — no route or secret is involved. To stop it:
+
+```sql
+select public.unschedule_review_expiry();
+```
 
 ## What is still missing
 

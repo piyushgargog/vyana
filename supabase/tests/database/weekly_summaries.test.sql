@@ -1,7 +1,8 @@
 -- supabase/tests/database/weekly_summaries.test.sql
 -- Weekly summaries (issue #495 step 4): the nightly fill computes both weeks from the
--- medicines, dose logs and device days; the patient reads their own rows, and a caregiver
--- reads one only while the patient shares the adherence scope.
+-- medicines, dose logs and device days; the patient reads their own rows, and a linked
+-- caregiver cannot read them via a bearer share link (patient-only until explicit
+-- caregiver-scoped adherence sharing exists on care_links).
 -- Run with: supabase test db
 -- Owner: Vaibhav Parmar
 
@@ -84,20 +85,20 @@ select is(
 select public.tap_login('10000000-0000-0000-0000-000000000005'); set local role authenticated;
 select is(
   (select count(*)::int from public.weekly_summaries where patient_id = '10000000-0000-0000-0000-000000000001'),
-  0, 'a caregiver with no shared scope reads nothing');
+  0, 'a linked caregiver with no explicit caregiver sharing reads nothing');
 reset role;
 insert into public.share_links (patient_id, kind, scopes, expires_at) values
   ('10000000-0000-0000-0000-000000000001', 'timeline', '{adherence}', now() + interval '1 day');
 select public.tap_login('10000000-0000-0000-0000-000000000005'); set local role authenticated;
 select is(
   (select count(*)::int from public.weekly_summaries where patient_id = '10000000-0000-0000-0000-000000000001'),
-  2, 'with the adherence scope shared, the caregiver reads them');
+  0, 'a bearer adherence share link does not unlock weekly summaries for linked caregivers');
 reset role;
 update public.share_links set revoked = true where patient_id = '10000000-0000-0000-0000-000000000001';
 select public.tap_login('10000000-0000-0000-0000-000000000005'); set local role authenticated;
 select is(
   (select count(*)::int from public.weekly_summaries where patient_id = '10000000-0000-0000-0000-000000000001'),
-  0, 'revoking the link ends the caregiver read');
+  0, 'after revoking the link, the caregiver still reads nothing');
 select public.tap_login('10000000-0000-0000-0000-000000000002'); set local role authenticated;
 select is(
   (select count(*)::int from public.weekly_summaries where patient_id = '10000000-0000-0000-0000-000000000001'),

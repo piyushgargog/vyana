@@ -1,7 +1,7 @@
 // packages/shared/src/db/queries/weekly.ts
 // Weekly summaries (issue #495 step 4): rows filled nightly by fill_weekly_summaries() —
-// screens read, they never recompute. Row level security decides who sees a row: the
-// patient, or a caregiver the patient shared the adherence scope with.
+// screens read, they never recompute. Row level security decides who sees a row: currently
+// patient-only until explicit caregiver-scoped adherence sharing exists on `care_links`.
 // Owner: Vaibhav Parmar
 
 import type { DbWeeklySummary } from "../types";

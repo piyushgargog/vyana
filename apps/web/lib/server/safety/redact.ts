@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Privacy before AI (PLAN §2A rule 9, ADR-032): replaces personal identifiers in text with placeholders before
  * the text goes to any model. Pure functions, no I/O.
@@ -22,6 +24,11 @@ export interface Redaction {
 export interface RedactOptions {
   /** Names we already know belong to this person or their contacts (profile name, emergency contacts). */
   knownNames?: string[];
+}
+
+/** The caller's own name as the redaction list: the name, or nothing when it is missing (issue #731). */
+export function knownNamesOf(fullName: string | null | undefined): string[] {
+  return fullName ? [fullName] : [];
 }
 
 class Redactor {

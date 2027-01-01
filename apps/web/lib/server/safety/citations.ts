@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Citation filter (PLAN §2A rule 1, DESIGN §10): the app may only show links that our own Search/Fetch
  * calls returned in this request. Any other URL the model writes is removed. Pure functions, no I/O.
@@ -15,15 +17,6 @@ export function canonicalUrl(raw: string): string | null {
   const host = u.hostname.toLowerCase().replace(/^www\./, "");
   const path = u.pathname.replace(/\/+$/, "");
   return `${host}${path}${u.search}`;
-}
-
-export function makeAllowList(urls: Iterable<string>): Set<string> {
-  const set = new Set<string>();
-  for (const url of urls) {
-    const c = canonicalUrl(url);
-    if (c) set.add(c);
-  }
-  return set;
 }
 
 export function isAllowedUrl(url: string, allowed: Set<string>): boolean {
@@ -78,15 +71,4 @@ export function filterCitationsInText(text: string, allowed: Set<string>): { cle
   }
   out += text.slice(last);
   return { cleaned: removed.length ? out.replace(/[ \t]{2,}/g, " ") : out, removed };
-}
-
-/** Keeps only the sources whose URL is allowed (structured output). */
-export function filterSources<T extends { url: string }>(sources: T[], allowed: Set<string>): { kept: T[]; removed: string[] } {
-  const kept: T[] = [];
-  const removed: string[] = [];
-  for (const s of sources) {
-    if (isAllowedUrl(s.url, allowed)) kept.push(s);
-    else removed.push(s.url);
-  }
-  return { kept, removed };
 }
