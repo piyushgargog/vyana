@@ -68,6 +68,8 @@ export const RATE_LIMITS = {
   ai_document: { windowSeconds: 60 * 60, max: 10 },
   /** Care plan, symptom check and interaction check. */
   ai_other: { windowSeconds: 60 * 60, max: 20 },
+  /** Browser-agent routes (basket, labs, OPD info, PM-JAY): slow, queued, and expensive. */
+  agent: { windowSeconds: 60 * 60, max: 10 },
   /** Reading a public source for the user (blood bank stock): cached, cheap, but polite to the source. */
   lookup: { windowSeconds: 10 * 60, max: 20 },
   /** Nearby emergency hospitals. SOS itself is never limited. */
