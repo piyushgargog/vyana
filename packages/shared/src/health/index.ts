@@ -14,3 +14,4 @@ export * from "./qr";
 export * from "./trends";
 export * from "./brief";
 export * from "./activity";
+export * from "./adherence";
