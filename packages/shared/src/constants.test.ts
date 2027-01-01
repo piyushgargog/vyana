@@ -15,7 +15,6 @@ import {
   ORS_URL,
   RATE_LIMITED_ROUTES,
   RATE_LIMITS,
-  rateLimitOf,
   SHARE_LINK_MAX_TTL_HOURS,
   REALTIME,
   VITAL_UNITS,
@@ -99,18 +98,34 @@ describe("Scope v2 constants", () => {
       ai_other: { windowSeconds: 3600, max: 20 },
       agent: { windowSeconds: 3600, max: 10 },
       lookup: { windowSeconds: 600, max: 20 },
+      verify: { windowSeconds: 600, max: 20 },
       public: { windowSeconds: 600, max: 30 },
+      data_export: { windowSeconds: 3600, max: 5 },
     });
     expect(rateLimitOf("agent")).toEqual({ bucket: "agent", windowSeconds: 3600, max: 10 });
+    expect(rateLimitOf("verify")).toEqual({ bucket: "verify", windowSeconds: 600, max: 20 });
   });
 
-  it("limits the routes that start AI or web-agent work, and never SOS or the polling of a job", () => {
+  it("gives blood search and doctor verify separate counters (issue #787)", () => {
+    expect(RATE_LIMITED_ROUTES["blood/search"]).toBe("lookup");
+    expect(RATE_LIMITED_ROUTES["doctors/verify"]).toBe("verify");
+    expect(RATE_LIMITED_ROUTES["blood/search"]).not.toBe(RATE_LIMITED_ROUTES["doctors/verify"]);
+  });
+
+  it("has no bucket without a route using it (issue #788)", () => {
+    for (const bucket of Object.keys(RATE_LIMITS)) {
+      expect(Object.values(RATE_LIMITED_ROUTES), bucket).toContain(bucket);
+    }
+  });
+
+  it("limits the routes that start AI work, and never SOS or the polling of a job", () => {
     expect(Object.keys(RATE_LIMITED_ROUTES).sort()).toEqual([
-      "assistant/chat", "blood/search", "care-plan", "doctors/verify", "emergency/nearby",
-      "medicines/interactions", "prescriptions/extract", "reports/analyze", "reports/values/correct", "triage",
+      "assistant/chat", "blood/search", "care-plan", "doctors/verify", "emergency/nearby", "hospitals/info", "labs/compare",
+      "me/export", "medicines/interactions", "prescriptions/basket", "prescriptions/extract", "reports/analyze", "reports/values/correct", "schemes/pmjay-hospitals", "triage",
     ]);
     expect(RATE_LIMITED_ROUTES["emergency/sos"]).toBeUndefined();
-    expect(RATE_LIMITED_ROUTES["doctors/verify"]).toBe("lookup");
+    expect(RATE_LIMITED_ROUTES["doctors/verify"]).toBe("verify");
+    expect(RATE_LIMITED_ROUTES["me/export"]).toBe("data_export");
     for (const bucket of Object.values(RATE_LIMITED_ROUTES)) expect(RATE_LIMITS[bucket]).toBeDefined();
   });
 
