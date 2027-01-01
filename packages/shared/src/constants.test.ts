@@ -99,6 +99,7 @@ describe("Scope v2 constants", () => {
       agent: { windowSeconds: 3600, max: 10 },
       lookup: { windowSeconds: 600, max: 20 },
       public: { windowSeconds: 600, max: 30 },
+      data_export: { windowSeconds: 3600, max: 5 },
     });
   });
 
@@ -111,10 +112,11 @@ describe("Scope v2 constants", () => {
   it("limits the routes that start AI work, and never SOS or the polling of a job", () => {
     expect(Object.keys(RATE_LIMITED_ROUTES).sort()).toEqual([
       "assistant/chat", "blood/search", "care-plan", "doctors/verify", "emergency/nearby", "hospitals/info", "labs/compare",
-      "medicines/interactions", "prescriptions/basket", "prescriptions/extract", "reports/analyze", "reports/values/correct", "schemes/pmjay-hospitals", "triage",
+      "me/export", "medicines/interactions", "prescriptions/basket", "prescriptions/extract", "reports/analyze", "reports/values/correct", "schemes/pmjay-hospitals", "triage",
     ]);
     expect(RATE_LIMITED_ROUTES["emergency/sos"]).toBeUndefined();
     expect(RATE_LIMITED_ROUTES["doctors/verify"]).toBe("lookup");
+    expect(RATE_LIMITED_ROUTES["me/export"]).toBe("data_export");
     for (const bucket of Object.values(RATE_LIMITED_ROUTES)) expect(RATE_LIMITS[bucket]).toBeDefined();
   });
 
