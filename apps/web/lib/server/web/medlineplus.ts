@@ -1,9 +1,10 @@
 import "server-only";
 import { TTL, cached, normalizeKeyPart } from "../cache";
 import { log } from "../log";
-import { isOnDomain, isWebMock } from "./domains";
+import { isWebMock } from "../mock";
+import { isOnDomain } from "./domains";
 import { fetchOutbound } from "./fetch-outbound";
-import { decodeEntities, readTextCapped } from "./fetch-page";
+import { decodeEntities, readTextCapped, stripTags } from "./fetch-page";
 
 /**
  * Health topic search of MedlinePlus (US National Library of Medicine), a free public web service (ADR-072). It replaces the
@@ -18,19 +19,8 @@ export interface TopicResult {
 }
 
 const ENDPOINT = "https://wsearch.nlm.nih.gov/ws/query";
-const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 1_500_000;
-
-const stripTags = (s: string): string => {
-  let out = "";
-  let inTag = false;
-  for (const ch of s) {
-    if (ch === "<") inTag = true;
-    else if (ch === ">") inTag = false;
-    else if (!inTag) out += ch;
-  }
-  return out;
-};
+const TIMEOUT_MS = 10_000;
 
 /** The content of `<content name="...">...</content>` inside one document block, as plain text. */
 function contentOf(block: string, name: string): string {

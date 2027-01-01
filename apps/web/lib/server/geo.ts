@@ -1,8 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import { log } from "./log";
+import { isWebMock } from "./mock";
 import { fetchOutbound, readJsonCapped } from "./web/fetch-outbound";
-import { isWebMock } from "./web/domains";
 
 /**
  * Reverse geocoding with OpenStreetMap Nominatim (SPEC §5). Its usage policy asks for an identifying
@@ -12,7 +12,8 @@ import { isWebMock } from "./web/domains";
 
 const NOMINATIM = "https://nominatim.openstreetmap.org/reverse";
 const TIMEOUT_MS = 5000;
-const MAX_BYTES = 1_000_000;
+// Nominatim answers one small object; anything past this is not an answer we use.
+const MAX_BYTES = 100_000;
 
 const Reverse = z.object({
   address: z
@@ -40,7 +41,12 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string |
       userAgentDetail: "reverse geocoding",
     });
     if (!res.ok) return null;
-    const parsed = Reverse.safeParse(await readJsonCapped<unknown>(res, MAX_BYTES));
+    const json = await readJsonCapped<unknown>(res, MAX_BYTES);
+    if (json === null) {
+      log({ event: "reverse_geocode_too_large" });
+      return null;
+    }
+    const parsed = Reverse.safeParse(json);
     const a = parsed.success ? parsed.data.address : undefined;
     if (!a) return null;
     const local = a.suburb ?? a.neighbourhood ?? a.quarter ?? a.city_district;
