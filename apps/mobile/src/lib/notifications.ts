@@ -95,9 +95,9 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 }
 
 /**
- * Saves this phone's Expo push token for the signed-in user, so the server can reach it (missed dose
+ * Saves this phone's push token for the signed-in user, so the server can reach it (missed dose
  * alerts for caregivers). Returns the token, or null on a simulator, on the web, without permission, or
- * without an EAS project id (run `eas init` once and the id appears in app.json).
+ * when no remote push project id is configured (local reminders still work).
  */
 export async function registerPushToken(sb: Sb): Promise<string | null> {
   if (Platform.OS === "web" || !Device.isDevice) return null;
@@ -105,7 +105,7 @@ export async function registerPushToken(sb: Sb): Promise<string | null> {
 
   const projectId = (Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId) as string | undefined;
   if (!projectId) {
-    console.warn("No EAS project id: push tokens need `eas init` (local reminders still work).");
+    console.warn("No remote push project id configured (local reminders still work).");
     return null;
   }
   try {

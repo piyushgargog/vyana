@@ -4,7 +4,6 @@ import {
   Linking,
   Pressable,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -14,10 +13,12 @@ import {
   Button,
   Card,
   CardHeader,
+  EmptyState,
   Pill,
   Screen,
   Symbol,
   Text,
+  TextField,
 } from '@/components/ui';
 import { T } from '@/constants/theme';
 import {
@@ -99,20 +100,18 @@ export default function BasketScreen() {
           </Card>
         ) : (
           <Card>
-            <View style={styles.emptyIconWrap}>
-              <Symbol ios="basket.fill" android="shopping_basket" size={28} color={T.color.accent} />
-            </View>
-            <Text variant="headline" style={styles.center}>
-              No active medicines yet
-            </Text>
-            <Text variant="subhead" tone="tertiary" style={styles.center}>
-              Add medicines from your prescriptions, then come back to look
-              them up on the pharmacy sites.
-            </Text>
-            <Button
-              title="View my medicines"
-              onPress={() => router.push('/(tabs)/meds')}
-              label="View my prescriptions"
+            <EmptyState
+              ios="basket.fill"
+              android="shopping_basket"
+              title="No active medicines yet"
+              body="Add medicines from your prescriptions, then come back to look them up on the pharmacy sites."
+              action={
+                <Button
+                  title="View my medicines"
+                  onPress={() => router.push('/(tabs)/meds')}
+                  label="View my prescriptions"
+                />
+              }
             />
           </Card>
         )
@@ -156,13 +155,12 @@ export default function BasketScreen() {
 
       <Card>
         <CardHeader title="Any other medicine" />
-        <TextInput
+        <TextField
           accessibilityLabel="Any other medicine name"
           placeholder="Type a medicine name"
           placeholderTextColor={T.color.label3}
           value={other}
           onChangeText={setOther}
-          style={styles.input}
         />
         {other.trim().length > 0 && <PharmacyButtons query={other} />}
         <Text variant="footnote" tone="tertiary">
@@ -176,17 +174,6 @@ export default function BasketScreen() {
 }
 
 const styles = StyleSheet.create({
-  center: { textAlign: 'center' },
-  emptyIconWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: T.radius.tile,
-    borderCurve: 'continuous',
-    backgroundColor: T.color.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-  },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: T.space.md },
   medicineList: { gap: T.space.sm },
   medicineBlock: {
@@ -206,16 +193,4 @@ const styles = StyleSheet.create({
     gap: T.space.sm,
   },
   buttonsWrap: { gap: T.space.sm },
-  input: {
-    backgroundColor: T.color.surface,
-    borderWidth: 1,
-    borderColor: T.color.separator,
-    borderRadius: T.radius.row,
-    borderCurve: 'continuous',
-    paddingHorizontal: T.space.md,
-    paddingVertical: T.space.md,
-    fontSize: 16,
-    color: T.color.label,
-    minHeight: 44,
-  },
 });
