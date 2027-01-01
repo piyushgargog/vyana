@@ -19,6 +19,7 @@ All notable changes to Vyana are recorded here. The format follows [Keep a Chang
 - Removed the unused `AssistantTools` type alias from the assistant tools module (no caller referenced it).
 - Removed the medicine basket, lab price comparison, hospital OPD info and PM-JAY list endpoints, with their contracts, mocks, hooks and tests (the screens use plain links now).
 - Removed the web agent vendor integration completely: code, tests, scripts, environment variables and the privacy page entry.
+- Removed the unused `agent` rate-limit bucket: the web agent it served is gone and no route used it, so no limit changes (#788).
 - Removed five unused database row types that nothing in the repo read (issue #746): `DbCareInvite`, `DbInteractionCheck`, `DbAgentAction`, `DbPriceQuote` and `DbPushToken`. The tables themselves stay in the database; only the TypeScript aliases go.
 - The citation filter's unused `makeAllowList` and `filterSources` helpers are gone; nothing in production called them, and the assistant guard still filters citations through `filterCitationsInText`, which is unchanged.
 - Device heart-rate spot readings now chart on the health trends screen (#531): a `heart_rate` spot reading appears as its own "Heart rate" chart, kept apart from the daily resting-heart-rate chart, instead of being silently dropped by the trend builder.
