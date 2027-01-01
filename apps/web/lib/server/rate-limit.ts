@@ -1,5 +1,7 @@
 import "server-only";
+import { splitCommaList } from "./lists";
 import { log } from "./log";
+import { firstRow } from "./rpc";
 import { supabaseAdmin } from "./supabase-admin";
 
 /** One limit: at most `max` calls per user in each window of `windowSeconds`, counted in the bucket named `bucket`. */
@@ -19,8 +21,14 @@ export interface RateLimitVerdict {
 /** A broken counter must never keep a patient out, so the check gives up after this long and lets the request through. */
 const CHECK_TIMEOUT_MS = 2000;
 
-/** Mock runs (`LLM_MOCK=1`, `WEB_MOCK=1`) cost nothing, so they are not counted: tests and the eval scripts stay under no limit. */
-const isMockRun = () => process.env.LLM_MOCK === "1" || process.env.WEB_MOCK === "1";
+/**
+ * A run is not counted only when every paid upstream it can reach is mocked: the LLM
+ * (`LLM_MOCK=1`) and the web layer (`TINYFISH_MOCK=1` or `WEB_MOCK=1`). A single mock
+ * flag is not enough — with only `TINYFISH_MOCK=1` the assistant still calls the real
+ * LLM, and its calls must stay counted.
+ */
+const isMockRun = () =>
+  process.env.LLM_MOCK === "1" && (process.env.TINYFISH_MOCK === "1" || process.env.WEB_MOCK === "1");
 
 /**
  * Users who are never counted: `RATE_LIMIT_EXEMPT_USER_IDS`, comma separated, on the server only. It exists so the safety
@@ -28,12 +36,7 @@ const isMockRun = () => process.env.LLM_MOCK === "1" || process.env.WEB_MOCK ===
  * trimmed and empty ones are dropped. It is compared with the signed-in user's id, never with anything the caller sends.
  */
 function exemptUserIds(): Set<string> {
-  return new Set(
-    (process.env.RATE_LIMIT_EXEMPT_USER_IDS ?? "")
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean),
-  );
+  return new Set(splitCommaList(process.env.RATE_LIMIT_EXEMPT_USER_IDS));
 }
 
 interface CounterRow {
@@ -68,7 +71,7 @@ export async function checkRateLimit(userId: string, limit: RateLimit, now: Date
     });
     const { data, error } = await Promise.race([Promise.resolve(call), timeout]);
     if (error) throw error;
-    const row = (Array.isArray(data) ? data[0] : data) as CounterRow | null | undefined;
+    const row = firstRow<CounterRow>(data);
     if (!row || typeof row.allowed !== "boolean" || typeof row.remaining !== "number" || Number.isNaN(Date.parse(row.reset_at))) {
       throw new Error("unexpected answer from hit_rate_limit");
     }
