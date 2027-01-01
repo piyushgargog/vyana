@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { TextStreamPart, ToolSet } from "ai";
 import { ReplyGuard, readyLength } from "@/lib/server/assistant/guard";
-import { historyFrom, isDoseQuestion } from "@/lib/server/assistant/chat";
+import { historyFrom, isDoseQuestion, streamAnswerOf } from "@/lib/server/assistant/chat";
 import { assistantTools } from "@/lib/server/assistant/tools";
-import { isTrustedHealthUrl } from "@/lib/server/web/domains";
+import { isTrustedHealthUrl } from "@/lib/server/tinyfish/sources";
 
 type Part = TextStreamPart<ToolSet>;
 
@@ -220,11 +220,35 @@ describe("assistant tools", () => {
   });
 });
 
+describe("streamAnswerOf (what the ai_runs row records for a streamed reply)", () => {
+  const primary = "groq:main-model";
+  it("keeps the configured model for a model the pool does not track (the mock)", () => {
+    expect(streamAnswerOf(null, primary)).toEqual({ model: primary, provider: "groq" });
+  });
+  it("records no model and no provider when no step of the stream succeeded", () => {
+    expect(streamAnswerOf([], primary)).toEqual({ model: null, provider: null });
+  });
+  it("records the one model that answered every step", () => {
+    expect(streamAnswerOf([null, null], primary)).toEqual({ model: primary, provider: "groq" });
+    expect(streamAnswerOf(["groq:small-model", "groq:small-model"], primary)).toEqual({ model: "fallback:groq:small-model", provider: "groq" });
+  });
+  it("names every step's model, in order, for a mixed reply", () => {
+    expect(streamAnswerOf(["groq:small-model", null], primary)).toEqual({ model: "fallback:groq:small-model,groq:main-model", provider: "groq" });
+    expect(streamAnswerOf([null, "nvidia:big-model"], primary)).toEqual({ model: "groq:main-model,fallback:nvidia:big-model", provider: null });
+  });
+});
+
 describe("isDoseQuestion", () => {
   it("finds questions about how much, how often or changing a medicine", () => {
-    for (const q of ["How many Dolo 650 can I take in a day?", "Can I take 2 Pan 40 instead of 1?", "Insulin kitna badhana chahiye?", "Can I skip my thyroid tablet on weekends?", "दवा कितनी लेनी है?", "Should I double my metformin?"]) {
+    for (const q of ["How many Dolo 650 can I take in a day?", "Can I take 2 Pan 40 instead of 1?", "Insulin kitna badhana chahiye?", "Can I skip my thyroid tablet on weekends?", "दवा कितनी लेनी है?", "Should I double my metformin?", "Should I double my Thyronorm?", "Can I reduce my insulin?"]) {
       expect(isDoseQuestion(q), q).toBe(true);
     }
     for (const q of ["What is the Ayushman Bharat scheme?", "My HbA1c is 7.4, is that high?"]) expect(isDoseQuestion(q), q).toBe(false);
+  });
+
+  it("ignores bare change or quantity words with no medicine nearby", () => {
+    for (const q of ["How can I reduce my sugar?", "How do I double my walking?", "Kitna time lagega?", "What does dose mean?"]) {
+      expect(isDoseQuestion(q), q).toBe(false);
+    }
   });
 });

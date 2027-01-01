@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EmergencyNearbyRes, EmergencySosRes } from "@vyana/shared";
+import { EmergencyNearbyRes, EmergencySosRes, HospitalInfoRes } from "@vyana/shared";
 import { USER_ID, VALID_TOKEN, db, fakeSupabaseModule, resetDb } from "../fixtures/fake-supabase";
 
 vi.mock("@/lib/server/supabase-admin", () => fakeSupabaseModule);
@@ -15,6 +15,7 @@ vi.mock("next/server", async (orig) => ({
 
 const { POST: nearby } = await import("@/app/api/emergency/nearby/route");
 const { POST: sos } = await import("@/app/api/emergency/sos/route");
+const { POST: info } = await import("@/app/api/hospitals/info/route");
 const { simulateAmbulance } = await import("@/lib/server/emergency");
 
 const post = (handler: (req: Request, p: undefined) => Promise<Response>, body: unknown, token: string | null = VALID_TOKEN) =>
@@ -93,6 +94,26 @@ describe("POST /api/emergency/sos", () => {
     expect(scheduled).toHaveLength(1);
   });
 
+  it("returns the active request on a repeat call and opens no new row", async () => {
+    const first = EmergencySosRes.parse(await (await post(sos, { lat: 28.6358, lng: 77.2945, note: "chest pain" })).json());
+    const again = await post(sos, { lat: 28.6358, lng: 77.2945, note: "chest pain" });
+    expect(again.status).toBe(200);
+    const body = EmergencySosRes.parse(await again.json());
+    expect(body.request_id).toBe(first.request_id);
+    expect(body.status).toBe("requested");
+    expect(db.rows.emergency_requests).toHaveLength(1);
+    expect(scheduled).toHaveLength(1);
+  });
+
+  it("opens a fresh row once the previous request is fully resolved", async () => {
+    const first = EmergencySosRes.parse(await (await post(sos, { lat: 28.6358, lng: 77.2945 })).json());
+    db.rows.emergency_requests.find((r) => r.id === first.request_id)!.status = "completed";
+    const second = EmergencySosRes.parse(await (await post(sos, { lat: 28.6358, lng: 77.2945 })).json());
+    expect(second.request_id).not.toBe(first.request_id);
+    expect(db.rows.emergency_requests).toHaveLength(2);
+    expect(scheduled).toHaveLength(2);
+  });
+
   it("is for patients only", async () => {
     db.rows.profiles[0].role = "doctor";
     expect((await post(sos, { lat: 28.6, lng: 77.2 })).status).toBe(403);
@@ -117,5 +138,41 @@ describe("POST /api/emergency/sos", () => {
       db.rows.emergency_requests[1].status = "cancelled";
     });
     expect(db.rows.emergency_requests[1].status).toBe("cancelled");
+  });
+});
+
+describe("POST /api/hospitals/info", () => {
+  const H = "51000000-0000-4000-8000-000000000001";
+  beforeEach(() => {
+    db.rows.hospitals = [{ id: H, name: "All India Institute of Medical Sciences, New Delhi", website: "https://www.aiims.edu", opd_info: null, opd_info_fetched_at: null }];
+  });
+
+  it("returns OPD rows found on the page and saves them for 7 days", async () => {
+    const first = HospitalInfoRes.parse(await (await post(info, { hospital_id: H })).json());
+    expect(first.cached).toBe(false);
+    expect(first.opd).toEqual([{ department: "General Medicine", days: "Monday to Saturday", timings: "9:00 AM to 1:00 PM" }]);
+    expect(first.source_url).toBeTruthy();
+    expect(db.rows.hospitals[0].opd_info).toMatchObject({ opd: first.opd });
+
+    const second = HospitalInfoRes.parse(await (await post(info, { hospital_id: H })).json());
+    expect(second.cached).toBe(true);
+    expect(second.opd).toEqual(first.opd);
+  });
+
+  it("refreshes info older than 7 days", async () => {
+    db.rows.hospitals[0].opd_info = { opd: [], notes: null, source_url: null };
+    db.rows.hospitals[0].opd_info_fetched_at = new Date(Date.now() - 8 * 86_400_000).toISOString();
+    const res = HospitalInfoRes.parse(await (await post(info, { hospital_id: H })).json());
+    expect(res.cached).toBe(false);
+    expect(res.opd).toHaveLength(1);
+  });
+
+  it("404s for an unknown hospital and 400s for a bad id", async () => {
+    expect((await post(info, { hospital_id: "52000000-0000-4000-8000-000000000009" })).status).toBe(404);
+    expect((await post(info, { hospital_id: "not-a-uuid" })).status).toBe(400);
+  });
+
+  it("401s without a token, so the route can never be read anonymously", async () => {
+    expect((await post(info, { hospital_id: H }, null)).status).toBe(401);
   });
 });
