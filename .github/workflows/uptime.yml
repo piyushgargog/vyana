@@ -121,12 +121,13 @@ jobs:
             exit 0
           fi
 
-          # The previous finished run of this workflow: two site failures in a row make an
-          # incident. A previous run whose failure was runner-side does not count, so read its
-          # outcome from its logs. A run with no outcome line (from before this change, or one
-          # that failed before the check ran) counts as a site failure, which keeps the old
-          # behaviour for those runs.
-          previous=$(gh run list --workflow uptime.yml --status completed --limit 1 --json conclusion,databaseId --jq '.[0] // empty')
+          # The previous finished scheduled run of this workflow: two site failures in a row make an
+          # incident. A failed pull-request run must not count (the workflow also runs on pull requests
+          # that touch this file), so fetch enough runs to find the latest scheduled one. A previous
+          # run whose failure was runner-side does not count either, so read its outcome from its logs.
+          # A run with no outcome line (from before this change, or one that failed before the check
+          # ran) counts as a site failure, which keeps the old behaviour for those runs.
+          previous=$(gh run list --workflow uptime.yml --status completed --limit 20 --json event,conclusion,databaseId --jq '[.[] | select(.event == "schedule")][0] // empty')
           prev_conclusion=$(echo "$previous" | jq -r '.conclusion // empty')
           prev_id=$(echo "$previous" | jq -r '.databaseId // empty')
           if [ "$prev_conclusion" != "failure" ]; then
@@ -136,7 +137,7 @@ jobs:
           # Plain grep, not grep -q: grep -q stops reading on the first match, which can
           # close the pipe while gh is still writing and turn the pipeline into a failure
           # under pipefail. Reading the whole log keeps gh's exit clean.
-          if gh run view "$prev_id" --log 2>/dev/null | grep "uptime-outcome: unreachable" > /dev/null; then
+          if [ -n "$prev_id" ] && gh run view "$prev_id" --log 2>/dev/null | grep "uptime-outcome: unreachable" > /dev/null; then
             echo "Previous failure was runner-side: no incident yet."
             exit 0
           fi
