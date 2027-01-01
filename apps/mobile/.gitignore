@@ -12,6 +12,8 @@ web-build/
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+keystore.properties
 *.p8
 *.p12
 *.key
@@ -39,4 +41,3 @@ example
 
 # generated native folders
 /ios
-/android
