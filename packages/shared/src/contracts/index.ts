@@ -16,7 +16,8 @@ const isRealDate = (s: string): boolean => {
   return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
 };
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate); // YYYY-MM-DD, a real day
-const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);      // HH:MM 24h, same bounds as the server's HHMM
+export const HhMmPattern = /^([01]\d|2[0-3]):[0-5]\d$/;  // HH:MM 24h, hours 00-23 and minutes 00-59
+const hhmm = z.string().regex(HhMmPattern);                  // HH:MM 24h
 
 // ---------- AI accuracy & safety (plan §2A) ----------
 export const Language = z.enum(["en","hi","hinglish"]);
