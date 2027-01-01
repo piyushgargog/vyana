@@ -23,9 +23,9 @@
     "seed:demo:refresh": "pnpm --filter @vyana/web exec tsx ../../supabase/seed/refresh-demo.ts"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.13.0",
-    "@lhci/cli": "0.15.1",
-    "@playwright/test": "^1.64.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@lhci/cli": "0.18.0",
+    "@playwright/test": "^1.66.1",
     "@typescript/native": "npm:typescript@7.1.2",
     "turbo": "^2",
     "yaml": "^2.9.1",
