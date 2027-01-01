@@ -29,13 +29,13 @@ Run lint and typecheck before declaring any task done.
 - Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
 - Docs: https://docs.expo.dev/router/introduction.md
 
-## Building with EAS
+## Building Android locally (Android Studio & Gradle)
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+Vyana builds Android locally with **Android Studio and Gradle** — do not use EAS Cloud (`eas build`, `eas submit`, `eas update`). The native Gradle project lives in `android/` and is tracked in git; see [`BUILD.md`](BUILD.md).
 
 ## Rules
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
+- `android/` is tracked in git (do not run `npx expo prebuild --clean`, which would overwrite custom signing config in `android/app/build.gradle`).
+- `ios/` is generated if needed; configure iOS native behavior in `app.json` and config plugins.
+- Expo Go does not include our native modules (e.g. Health Connect). Use Android Studio or `npx expo run:android` for development builds.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md

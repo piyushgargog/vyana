@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import type { BasketCompareRes, BasketLine, PharmacyBasket, PriceSource } from "@vyana/shared";
-import { TTL, cached, normalizeKeyPart, sha1 } from "../cache";
+import { TTL, cached, normalizeKeyPart, sha256 } from "../cache";
 import { badRequest, notFound } from "../errors";
 import { FLAT_RUN_DEADLINE_MS, QUEUE_DEADLINE_MS, cacheJobResult, cachedJobResult, openJobForUser, pollAgentRun, sealJob } from "../jobs";
 import { log } from "../log";
@@ -59,7 +59,7 @@ export function normalizeItems(items: { medicine: string; strength?: string | nu
 /** Same basket typed differently or in another order → same key. */
 export function basketKey(items: BasketItem[]): string {
   const lines = items.map((i) => normalizeKeyPart(`${i.medicine}|${i.strength ?? ""}|${i.quantity}`)).sort();
-  return sha1(lines.join("\n"));
+  return sha256(lines.join("\n"));
 }
 
 // ---------------------------------------------------------------- agent goal + result
