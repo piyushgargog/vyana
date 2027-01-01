@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildActivityCard,
+  buildLabChart,
   buildTrendCharts,
+  formatLabValue,
   TREND_DEVICE_NOTE,
   mergeActivityDays,
   sourceLabel,
   type DailyActivityRow,
   type DeviceSpotReading,
+  type LabValueRow,
 } from "./activity";
 import { addDays } from "./dates";
 import { formatSleep } from "./trends";
@@ -55,6 +58,20 @@ describe("mergeActivityDays", () => {
     expect(days.map((d) => d.day)).toEqual([addDays(TODAY, -2), TODAY]);
   });
 
+  it("drops negative and non-finite values, the way computeTrend does", () => {
+    const days = mergeActivityDays(
+      [
+        row(1, { steps: -5, sleep_minutes: -10, resting_hr: Number.NaN }),
+        row(0, { steps: 100 }),
+      ],
+      TODAY,
+    );
+    expect(days[0].steps).toBeNull();
+    expect(days[0].sleep_minutes).toBeNull();
+    expect(days[0].resting_hr).toBeNull();
+    expect(days[1].steps).toEqual({ value: 100, from: "Pixel Watch" });
+  });
+
   it("keeps the last row's value per field, with that row's device", () => {
     const days = mergeActivityDays(
       [
@@ -82,6 +99,11 @@ describe("formatSleep", () => {
 describe("buildActivityCard", () => {
   it("is empty when there are no rows", () => {
     const card = buildActivityCard([], TODAY, null);
+    expect(card).toEqual({ has_data: false, steps: null, resting_hr: null, sleep: null });
+  });
+
+  it("is empty when the only row carries no readings", () => {
+    const card = buildActivityCard([row(0, {})], TODAY, null);
     expect(card).toEqual({ has_data: false, steps: null, resting_hr: null, sleep: null });
   });
 
@@ -165,6 +187,29 @@ describe("buildTrendCharts", () => {
     for (const chart of charts) expect(chart.sentence).toBeNull();
   });
 
+  it("charts a heart-rate spot reading on its own chart, apart from resting heart rate", () => {
+    const charts = buildTrendCharts(
+      [row(0, { resting_hr: 62 })],
+      [
+        reading({ type: "heart_rate", value: 78, unit: "bpm", measured_at: "2026-10-21T03:00:00.000Z" }),
+        reading({ type: "heart_rate", value: 82, unit: "bpm", measured_at: "2026-10-22T03:00:00.000Z" }),
+      ],
+      7,
+      TODAY,
+    );
+    const byMetric = new Map(charts.map((c) => [c.metric, c]));
+    const heartRate = byMetric.get("heart_rate");
+    expect(heartRate?.title).toBe("Heart rate");
+    expect(heartRate?.unit).toBe("bpm");
+    expect(heartRate?.points.map((p) => p.value)).toEqual([78, 82]);
+    expect(heartRate?.points2).toBeNull();
+    expect(heartRate?.sentence).toBeNull();
+    expect(heartRate?.latest).toMatchObject({ text: "82 bpm", day: TODAY, from: "Pixel Watch" });
+    expect(heartRate?.label).toBe("Heart rate, last 7 days, average 80 bpm");
+    // The spot readings stay out of the daily resting-heart-rate chart.
+    expect(byMetric.get("resting_hr")?.points.map((p) => p.value)).toEqual([62]);
+  });
+
   it("carries the diastolic as the second line of the blood pressure chart, with gaps", () => {
     const [bp] = buildTrendCharts(
       [],
@@ -195,11 +240,196 @@ describe("buildTrendCharts", () => {
     expect(glucose.latest).toMatchObject({ text: "118 mg/dL (random)", day: TODAY, from: "Pixel Watch" });
   });
 
+  it("shows no average on the glucose label: fasting and random are different measurements", () => {
+    const [glucose] = buildTrendCharts(
+      [],
+      [
+        reading({ type: "sugar_fasting", value: 95, unit: "mg/dL", measured_at: "2026-10-21T01:00:00.000Z" }),
+        reading({ type: "sugar_random", value: 118, unit: "mg/dL", measured_at: "2026-10-21T20:00:00.000Z" }),
+      ],
+      7,
+      TODAY,
+    );
+    expect(glucose.label).toBe("Glucose, last 7 days");
+    expect(glucose.latest).toMatchObject({ text: "118 mg/dL (random)" });
+  });
+
   it("leaves readings outside the range out of the chart", () => {
     const charts = buildTrendCharts([], [reading({ measured_at: "2026-09-01T02:30:00.000Z" })], 7, TODAY);
     expect(charts).toEqual([]);
     const [spo2] = buildTrendCharts([], [reading({ measured_at: "2026-09-01T02:30:00.000Z" })], 90, TODAY);
     expect(spo2.metric).toBe("spo2");
     expect(spo2.latest?.text).toBe("98 %");
+  });
+});
+
+describe("buildLabChart", () => {
+  const labRow = (fields: Partial<LabValueRow>): LabValueRow => ({
+    measured_on: "2025-10-20",
+    value: 5.4,
+    flag: "normal",
+    ref_low: 4,
+    ref_high: 5.6,
+    unit: "%",
+    ...fields,
+  });
+
+  it("returns null when no row has both a value and a date", () => {
+    expect(buildLabChart([], { title: "HbA1c" })).toBeNull();
+    expect(buildLabChart([labRow({ value: null })], { title: "HbA1c" })).toBeNull();
+    expect(buildLabChart([labRow({ measured_on: null })], { title: "HbA1c" })).toBeNull();
+  });
+
+  it("sorts points into chronological order and drops unusable rows", () => {
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2026-01-23", value: 6.1, flag: "high" }),
+        labRow({ measured_on: "2025-10-20", value: 5.4 }),
+        labRow({ measured_on: null, value: 9.9 }),
+        labRow({ measured_on: "2025-07-22", value: null }),
+      ],
+      { title: "HbA1c" },
+    );
+    expect(chart?.points.map((p) => p.day)).toEqual(["2025-10-20", "2026-01-23"]);
+  });
+
+  it("shows the year on the first point and when the year changes, not otherwise", () => {
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2025-01-20" }),
+        labRow({ measured_on: "2025-07-22" }),
+        labRow({ measured_on: "2026-01-23" }),
+        labRow({ measured_on: "2026-10-13" }),
+      ],
+      { title: "HbA1c" },
+    );
+    expect(chart?.points.map((p) => p.dateLabel)).toEqual([
+      "20 Jan 2025",
+      "22 Jul",
+      "23 Jan 2026",
+      "13 Oct",
+    ]);
+  });
+
+  it("names an out-of-range value in words, from the stored flag when the row states no bounds", () => {
+    const noBounds = { ref_low: null, ref_high: null };
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2025-10-20", value: 7.2, flag: "high", ...noBounds }),
+        labRow({ measured_on: "2026-01-23", value: 3.8, flag: "low", ...noBounds }),
+        labRow({ measured_on: "2026-04-10", value: 5.1, flag: "normal", ...noBounds }),
+        labRow({ measured_on: "2026-07-01", value: 5.2, flag: "unknown", ...noBounds }),
+      ],
+      { title: "HbA1c" },
+    );
+    expect(chart?.points.map((p) => [p.status, p.statusText])).toEqual([
+      ["above", "Above range"],
+      ["below", "Below range"],
+      ["in", null],
+      ["unknown", null],
+    ]);
+    expect(chart?.points[0].a11yLabel).toBe("20 October 2025: 7.2 percent, above range");
+    expect(chart?.points[2].a11yLabel).toBe("10 April 2026: 5.1 percent, in range");
+    // An unflagged row makes no claim: the screen reader hears the value only.
+    expect(chart?.points[3].a11yLabel).toBe("1 July 2026: 5.2 percent");
+  });
+
+  it("places a value against the bounds its own row states, whatever the flag says", () => {
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2025-10-20", value: 7.2, flag: "unknown" }),
+        labRow({ measured_on: "2026-01-23", value: 5.2, flag: "unknown" }),
+        labRow({ measured_on: "2026-04-10", value: 3.8, flag: null }),
+        labRow({ measured_on: "2026-07-01", value: 5.2, flag: "high" }),
+      ],
+      { title: "HbA1c" },
+    );
+    // The default row states bounds 4–5.6: an unknown flag no longer defaults to "in",
+    // and a stored flag that disagrees with the row's own bounds does not win.
+    expect(chart?.points.map((p) => p.status)).toEqual(["above", "in", "below", "in"]);
+    expect(chart?.points[0].a11yLabel).toBe("20 October 2025: 7.2 percent, above range");
+    expect(chart?.points[1].a11yLabel).toBe("23 January 2026: 5.2 percent, in range");
+  });
+
+  it("makes no in-range claim when a row states neither bounds nor a known flag", () => {
+    const noBounds = { ref_low: null, ref_high: null };
+    for (const flag of ["unknown", null, "critical"]) {
+      const chart = buildLabChart(
+        [labRow({ measured_on: "2025-10-20", value: 7.2, flag, ...noBounds })],
+        { title: "HbA1c" },
+      );
+      expect(chart?.points[0].status).toBe("unknown");
+      expect(chart?.points[0].statusText).toBeNull();
+      expect(chart?.points[0].a11yLabel).toBe("20 October 2025: 7.2 percent");
+      expect(chart?.headline).toBe("Latest: 7.2% on 20 October 2025.");
+    }
+  });
+
+  it("does not judge the latest value against a band drawn from another row", () => {
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2025-10-20", value: 5.4 }),
+        labRow({ measured_on: "2026-01-23", value: 7.2, flag: "high", ref_low: null, ref_high: null }),
+      ],
+      { title: "HbA1c" },
+    );
+    expect(chart?.refLow).toBe(4);
+    expect(chart?.refHigh).toBe(5.6);
+    expect(chart?.headline).toBe("Latest: 7.2% on 23 January 2026 — above the range on its report.");
+  });
+
+  it("draws the band from the newest row that states both bounds", () => {
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2025-10-20", ref_low: 4, ref_high: 5.6 }),
+        labRow({ measured_on: "2026-01-23", ref_low: null, ref_high: null }),
+        labRow({ measured_on: "2026-04-10", ref_low: 4.2, ref_high: 5.8 }),
+      ],
+      { title: "HbA1c" },
+    );
+    expect(chart?.refLow).toBe(4.2);
+    expect(chart?.refHigh).toBe(5.8);
+  });
+
+  it("builds the headline from the latest point and the stated range", () => {
+    const above = buildLabChart(
+      [labRow({ measured_on: "2025-10-13", value: 7.2, flag: "high" })],
+      { title: "HbA1c" },
+    );
+    expect(above?.headline).toBe(
+      "Latest: 7.2% on 13 October 2025 — above the reference range (4–5.6%).",
+    );
+    const inside = buildLabChart(
+      [labRow({ measured_on: "2025-10-13", value: 5.4, flag: "normal" })],
+      { title: "HbA1c" },
+    );
+    expect(inside?.headline).toBe(
+      "Latest: 5.4% on 13 October 2025 — in the reference range (4–5.6%).",
+    );
+    const noRange = buildLabChart(
+      [labRow({ measured_on: "2025-10-13", value: 7.2, flag: "high", ref_low: null, ref_high: null })],
+      { title: "HbA1c" },
+    );
+    expect(noRange?.headline).toBe("Latest: 7.2% on 13 October 2025 — above the range on its report.");
+    expect(noRange?.refLow).toBeNull();
+  });
+
+  it("summarises the chart for a screen reader", () => {
+    const chart = buildLabChart(
+      [
+        labRow({ measured_on: "2025-10-20", value: 5.4 }),
+        labRow({ measured_on: "2026-10-13", value: 7.2, flag: "high" }),
+      ],
+      { title: "HbA1c" },
+    );
+    expect(chart?.label).toBe(
+      "HbA1c, 2 readings, 20 October 2025 to 13 October 2026. Latest: 7.2% on 13 October 2026 — above the reference range (4–5.6%).",
+    );
+  });
+
+  it("formats stored values without float noise", () => {
+    expect(formatLabValue(7.2000000001)).toBe("7.2");
+    expect(formatLabValue(5)).toBe("5");
+    expect(formatLabValue(0.125)).toBe("0.13");
   });
 });
