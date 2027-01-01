@@ -22,8 +22,8 @@ export function normalizeKeyPart(s: string): string {
   return normalizeName(s);
 }
 
-export function sha1(s: string): string {
-  return createHash("sha1").update(s).digest("hex");
+export function sha256(s: string): string {
+  return createHash("sha256").update(s).digest("hex");
 }
 
 async function readCache<T>(key: string): Promise<T | null> {
