@@ -1,11 +1,12 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { isoDate, Language, type LabValue, type LabValueCorrectReq, type LabValueCorrectRes, type ReportAnalyzeRes } from "@vyana/shared";
+import { isoDate, type LabValue, type LabValueCorrectReq, type LabValueCorrectRes, type Language, type ReportAnalyzeRes } from "@vyana/shared";
 import { runAi } from "./ai";
 import type { AuthedUser } from "./auth";
 import { checkUploadPath, downloadUpload, readDocumentText } from "./documents";
 import { AppError, notFound, upstream } from "./errors";
+import { resolveLanguage } from "./language";
 import { log } from "./log";
 import {
   REPORT_EXTRACT_PROMPT_VERSION,
@@ -190,7 +191,7 @@ export async function readReportValues(sb: SupabaseClient, reportId: string): Pr
 
 /** The corrected value: the patient's reading, the stored range, and a flag computed in code (§2A rule 4). */
 export function applyCorrection(row: LabValueRow, body: LabValueCorrectReq): LabValue {
-  const value = body.value;
+  const value = body.value ?? null; // an omitted value is a text-only correction, not an undefined number
   return {
     id: row.id,
     test_name: row.test_name,
@@ -263,7 +264,7 @@ export async function analyzeReport(
   requestDate: string | undefined,
 ): Promise<ReportAnalyzeRes> {
   // The caller's language, settled here like the other services settle it, not in the route.
-  const user = { id: authed.user.id, fullName: authed.profile.full_name, language: Language.catch("en").parse(authed.profile.preferred_language) };
+  const user = { id: authed.user.id, fullName: authed.profile.full_name, language: resolveLanguage(undefined, authed.profile.preferred_language) };
   const { mime } = checkUploadPath(user.id, filePath);
   const bytes = await downloadUpload("lab-reports", filePath);
   const admin = supabaseAdmin();
@@ -334,6 +335,10 @@ export async function analyzeReport(
 
     return { report_id: reportId, lab_name: verified.lab_name, report_date: reportDate, summary, values: verified.values, follow_up_tests: followUps, ai };
   } catch (err) {
+    // The values were already inserted: without this they would still feed trends, the assistant, the care agent
+    // and share links even though the report failed, so remove them before marking the report failed.
+    const { error: cleanupError } = await admin.from("lab_values").delete().eq("report_id", reportId);
+    if (cleanupError) log({ event: "report_analyze_cleanup_failed", error: cleanupError.message });
     await admin.from("lab_reports").update({ status: "failed" }).eq("id", reportId);
     log({ event: "report_analyze_failed", error: err instanceof Error ? err.name : "Error" });
     if (err instanceof AppError) throw err;
