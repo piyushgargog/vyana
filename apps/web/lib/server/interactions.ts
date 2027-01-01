@@ -76,6 +76,7 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
   // A saved result for the same medicines and the same table version, less than a week old.
   // The version is part of the key: a table update must not keep serving an answer that
   // predates it, since a new entry can add an interaction the saved answer omits.
+  // interaction_checks has no insert or update policy for a signed-in user (migration 0002), so the saved result is read and written through the admin client.
   const admin = supabaseAdmin();
   // SHA-256: the key is built from health data (medicine names).
   const medicinesKey = createHash("sha256")

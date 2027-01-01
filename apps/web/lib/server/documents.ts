@@ -35,6 +35,7 @@ export function checkUploadPath(userId: string, filePath: string): { mime: strin
 }
 
 export async function downloadUpload(bucket: Bucket, filePath: string): Promise<Uint8Array> {
+  // Private buckets are read by the server with the service role (migration 0003); clients view files through signed URLs.
   const storage = supabaseAdmin().storage.from(bucket);
   // The size is read from the object's metadata first, so an oversize file is refused without
   // downloading its body. The size is optional in the storage response, so when it is missing
