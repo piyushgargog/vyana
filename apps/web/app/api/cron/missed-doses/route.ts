@@ -1,7 +1,8 @@
+import { MissedDoseCheckRes } from "@vyana/shared";
 import { requireCronSecret } from "@/lib/server/data/cron-auth";
 import { runLateDoseCheck } from "@/lib/server/data/late-doses";
 import { runMissedDoseCheck } from "@/lib/server/data/missed-doses";
-import { withRoute } from "@/lib/server/errors";
+import { jsonRes, withRoute } from "@/lib/server/errors";
 import { log } from "@/lib/server/log";
 import { sendPush } from "@/lib/server/push";
 import { supabaseAdmin } from "@/lib/server/supabase-admin";
@@ -30,7 +31,7 @@ export const POST = withRoute("cron/missed-doses", async (req) => {
   } catch (error) {
     log({ event: "cron_late_dose_check_failed", error: error instanceof Error ? error.name : "unknown" });
   }
-  return Response.json({
+  return jsonRes(MissedDoseCheckRes, {
     checked: missed.checked,
     alerts_sent: missed.alerts_sent,
     late_checked: late.checked,
