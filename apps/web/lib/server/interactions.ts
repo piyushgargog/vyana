@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import type { AiMeta, Interaction, InteractionsReq, InteractionsRes, SourceLink } from "@vyana/shared";
+import type { Interaction, InteractionsReq, InteractionsRes, SourceLink } from "@vyana/shared";
+import { aiMeta } from "./ai";
 import type { AuthedUser } from "./auth";
 import { badRequest, forbidden } from "./errors";
 import { log } from "./log";
@@ -25,7 +26,6 @@ interface Medicine {
 }
 
 const display = (r: { medicine_name: string; strength: string | null }) => (r.strength ? `${r.medicine_name} ${r.strength}` : r.medicine_name);
-const meta = (): AiMeta => ({ model: "none", prompt_version: INTERACTIONS_VERSION, generated_at: new Date().toISOString() });
 const joined = (m: Medicine) => m.salts.join(" + ");
 
 /**
@@ -73,10 +73,15 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
     else if (!notChecked.includes(name)) notChecked.push(name);
   }
 
-  // A saved result for the same medicines, less than a week old.
+  // A saved result for the same medicines and the same table version, less than a week old.
+  // The version is part of the key: a table update must not keep serving an answer that
+  // predates it, since a new entry can add an interaction the saved answer omits.
+  // interaction_checks has no insert or update policy for a signed-in user (migration 0002), so the saved result is read and written through the admin client.
   const admin = supabaseAdmin();
   // SHA-256: the key is built from health data (medicine names).
-  const medicinesKey = createHash("sha256").update(JSON.stringify(known.map((m) => `${m.name}|${m.salts.join("+")}`).sort())).digest("hex");
+  const medicinesKey = createHash("sha256")
+    .update(JSON.stringify([INTERACTIONS_VERSION, known.map((m) => `${m.name}|${m.salts.join("+")}`).sort()]))
+    .digest("hex");
   const { data: saved } = await admin
     .from("interaction_checks")
     .select("id, result_json, created_at")
@@ -85,7 +90,11 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
     .maybeSingle();
   const savedRow = saved as { id: string; result_json: InteractionsRes; created_at: string } | null;
   if (savedRow && Date.now() - new Date(savedRow.created_at).getTime() < RESULT_DAYS * 24 * 60 * 60 * 1000) {
-    return { ...savedRow.result_json, not_checked: notChecked, cached: true };
+    // Keep the saved warnings: the fresh list holds only medicines the table does not know, while the saved list also
+    // holds the pairs the table never reviewed. A medicine unknown now that was not unknown then is merged in.
+    const merged = [...(savedRow.result_json.not_checked ?? [])];
+    for (const name of notChecked) if (!merged.includes(name)) merged.push(name);
+    return { ...savedRow.result_json, not_checked: merged, cached: true };
   }
 
   // The reviewed table, in code.
@@ -105,10 +114,14 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
   });
 
   // Every pair of known medicines the table does not cover is said to be not checked.
+  // The first lookup already knows which pairs it covers: each hit names the two medicines it
+  // covers, so the uncovered pairs come from that hit list instead of a second lookup per pair.
+  const covered = new Set(tableHits.map((h) => [...h.medicines].sort().join("|")));
   const uncovered: string[] = [];
   for (let i = 0; i < known.length; i++) {
     for (let j = i + 1; j < known.length; j++) {
-      if (lookupInteractions([joined(known[i]), joined(known[j])]).length === 0) uncovered.push(`${known[i].name} + ${known[j].name}`);
+      const pair = [joined(known[i]), joined(known[j])].sort().join("|");
+      if (!covered.has(pair)) uncovered.push(`${known[i].name} + ${known[j].name}`);
     }
   }
   for (const pair of uncovered.slice(0, MAX_PAIRS)) notChecked.push(`${pair} (not in the reviewed list yet)`);
@@ -127,7 +140,7 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
     sources_checked: [...sourcesChecked.values()],
     not_checked: notChecked,
     cached: false,
-    ai: meta(),
+    ai: aiMeta("none", INTERACTIONS_VERSION),
   };
 
   // Saved per patient and medicine set (inserts are closed to users).
