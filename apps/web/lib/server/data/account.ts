@@ -15,7 +15,6 @@ export const MAX_EXPORT_FILES = 500;
 const SIGNED_URL_SECONDS = 60 * 60;
 const SIGN_BATCH = 100;
 const REMOVE_BATCH = 100;
-const FOLDER_DEPTH = 3;
 
 /** Deleting an account asks for a sign-in this recent (the contract says "requires a recent login"). */
 export const RECENT_LOGIN_MINUTES = 15;
@@ -28,6 +27,12 @@ export interface ExportTable {
   order: string;
   /** Columns left out because a copy of the file could open something (a link token, a pairing code, a device token). */
   omit?: string[];
+  /**
+   * For a table with no user column of its own: the rows are the user's when their `owner`
+   * column names a row of `table` whose `ownerColumn` is the user (review_events belong to
+   * the patient through their review_requests — the doctor's note lives only there).
+   */
+  through?: { table: string; key: string; ownerColumn: string };
 }
 
 /**
@@ -48,6 +53,8 @@ export const EXPORT_TABLES: ExportTable[] = [
   { table: "prescriptions", owner: ["patient_id"], order: "id" },
   { table: "prescription_items", owner: ["patient_id"], order: "id" },
   { table: "dose_logs", owner: ["patient_id"], order: "id" },
+  { table: "review_requests", owner: ["patient_id"], order: "id" },
+  { table: "review_events", owner: ["request_id"], order: "id", through: { table: "review_requests", key: "id", ownerColumn: "patient_id" } },
   { table: "lab_reports", owner: ["patient_id"], order: "id" },
   { table: "lab_values", owner: ["patient_id"], order: "id" },
   { table: "vitals", owner: ["patient_id"], order: "id" },
@@ -75,6 +82,8 @@ export const NOT_EXPORTED: Record<string, string> = {
   care_invite_attempts: "rate-limit bookkeeping for joining with a code, no health or personal content",
   rate_limits: "counters of the per-user API limits (migration 0012), no health or personal content",
   missed_dose_alerts: "delivery bookkeeping of the alert push; the doses themselves are in dose_logs",
+  late_dose_pushes: "delivery bookkeeping of the late-dose nudge; the doses themselves are in dose_logs",
+  price_observations: "prices a source showed at a time, for the price layer; not tied to a user",
   hospitals: "public information",
   departments: "public information",
   price_quotes: "public prices, not tied to a user",
@@ -117,6 +126,31 @@ async function readAll(
 }
 
 async function readTable(sb: SupabaseClient, spec: ExportTable, userId: string): Promise<{ rows: Row[]; truncated: boolean }> {
+  if (spec.through) {
+    const t = spec.through;
+    const parents = await readAll((from, to) => sb.from(t.table).select(t.key).eq(t.ownerColumn, userId).order(t.key).range(from, to));
+    const ids = parents.rows.map((r) => String(r[t.key]));
+    if (ids.length === 0) return { rows: [], truncated: parents.truncated };
+    // The parent ids go in chunks: one .in() with every id would put them all in a
+    // single request URL, which a long history would outgrow.
+    const rows: Row[] = [];
+    let truncated = parents.truncated;
+    // The cap is on the whole table, not per chunk: a chunk on its own may return
+    // up to MAX_ROWS_PER_TABLE rows, so stop once the table total is reached and
+    // say so — otherwise a long history would overrun the limit while reporting
+    // itself complete.
+    for (let i = 0; i < ids.length && rows.length < MAX_ROWS_PER_TABLE; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const res = await readAll((from, to) => sb.from(spec.table).select("*").in(spec.owner[0], chunk).order(spec.order).range(from, to));
+      rows.push(...res.rows);
+      truncated ||= res.truncated;
+      if (rows.length >= MAX_ROWS_PER_TABLE) {
+        rows.length = MAX_ROWS_PER_TABLE;
+        truncated = true;
+      }
+    }
+    return { rows, truncated };
+  }
   const seen = new Set<string>();
   const out: Row[] = [];
   let truncated = false;
@@ -142,7 +176,11 @@ interface StorageEntry {
   metadata?: { size?: number } | null;
 }
 
-/** Every file under `{userId}/` of a bucket, folders included (a folder is an entry without an id). */
+/**
+ * Every file under `{userId}/` of a bucket, at any folder depth (a folder is an entry
+ * without an id). The walk stops only at the caller's limit, so a file in a deeply nested
+ * folder is never left out of an export or left behind by an account deletion.
+ */
 export async function listUserFiles(
   sb: SupabaseClient,
   bucket: string,
@@ -150,7 +188,7 @@ export async function listUserFiles(
   limit: number = Number.POSITIVE_INFINITY,
 ): Promise<{ path: string; size: number | null; created_at: string | null }[]> {
   const files: { path: string; size: number | null; created_at: string | null }[] = [];
-  const walk = async (folder: string, depth: number): Promise<void> => {
+  const walk = async (folder: string): Promise<void> => {
     for (let offset = 0; files.length < limit; offset += PAGE) {
       const { data, error } = await sb.storage.from(bucket).list(folder, { limit: PAGE, offset, sortBy: { column: "name", order: "asc" } });
       if (error) throw error;
@@ -158,7 +196,7 @@ export async function listUserFiles(
       for (const entry of entries) {
         if (files.length >= limit) return;
         if (entry.id === null) {
-          if (depth < FOLDER_DEPTH) await walk(`${folder}/${entry.name}`, depth + 1);
+          await walk(`${folder}/${entry.name}`);
         } else {
           files.push({ path: `${folder}/${entry.name}`, size: entry.metadata?.size ?? null, created_at: entry.created_at ?? null });
         }
@@ -166,7 +204,7 @@ export async function listUserFiles(
       if (entries.length < PAGE) return;
     }
   };
-  await walk(userId, 1);
+  await walk(userId);
   return files;
 }
 

@@ -101,10 +101,7 @@
       "reactCompiler": false
     },
     "extra": {
-      "router": {},
-      "eas": {
-        "projectId": "5bb073d5-dea8-41ec-a6d7-ace3cdd92d75"
-      }
+      "router": {}
     },
     "owner": "piyushgargog"
   }
