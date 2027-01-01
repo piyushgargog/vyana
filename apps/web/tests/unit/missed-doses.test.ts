@@ -1,18 +1,18 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
+import { istInstant, istTime } from "@vyana/shared";
 import {
   CATCH_UP_MINUTES,
   findMissedDoses,
   firstName,
   GRACE_MINUTES,
-  istInstant,
-  istTime,
   listOverdueDoses,
   runMissedDoseCheck,
   type CareItem,
 } from "@/lib/server/data/missed-doses";
-import { istDate } from "@/lib/server/dates";
+import { istDayOf } from "@vyana/shared";
 import type { PushMessage, PushResult } from "@/lib/server/push";
+import { PartialPushError } from "@/lib/server/push";
 
 const iso = (s: string) => new Date(s);
 /** A moment given as India time, `YYYY-MM-DD HH:MM`. */
@@ -32,8 +32,14 @@ describe("India time", () => {
     expect(istInstant("2026-10-12", "09:00").toISOString()).toBe("2026-10-12T03:30:00.000Z");
     expect(istInstant("2026-10-12", "00:15").toISOString()).toBe("2026-10-11T18:45:00.000Z");
     expect(istTime(iso("2026-10-12T03:30:00Z"))).toBe("09:00");
-    expect(istDate(iso("2026-10-12T20:00:00Z"))).toBe("2026-10-13"); // 01:30 the next morning in India
-    expect(istDate(iso("2026-10-12T18:29:00Z"))).toBe("2026-10-12");
+    expect(istDayOf(iso("2026-10-12T20:00:00Z").toISOString())).toBe("2026-10-13"); // 01:30 the next morning in India
+    expect(istDayOf(iso("2026-10-12T18:29:00Z").toISOString())).toBe("2026-10-12");
+  });
+
+  it("rejects malformed times instead of rolling them over (#658)", () => {
+    expect(() => istInstant("2026-10-12", "99:99")).toThrow(RangeError);
+    expect(() => istInstant("2026-10-12", "24:00")).toThrow(RangeError);
+    expect(() => istInstant("2026-10-12", "ab:cd")).toThrow(RangeError);
   });
 });
 
@@ -58,6 +64,11 @@ describe("listOverdueDoses", () => {
     expect(due.map((d) => d.due.toISOString())).toEqual([ist("2026-10-12 21:00").toISOString()]);
   });
 
+  it("skips a malformed time with a log instead of dropping the whole check (#658)", () => {
+    const due = listOverdueDoses([item({ times: ["09:00", "99:99", "ab:cd"] })], ist("2026-10-12 10:00"));
+    expect(due.map((d) => istTime(d.due))).toEqual(["09:00"]);
+  });
+
   it("respects the start and end date and skips as-needed medicines", () => {
     const now = ist("2026-10-12 10:30");
     expect(listOverdueDoses([item({ start_date: "2026-10-13" })], now)).toHaveLength(0);
@@ -77,13 +88,30 @@ describe("findMissedDoses", () => {
     expect(r.missed.map((m) => m.item_id)).toEqual(["i-1"]);
   });
 
-  it("does not count a dose with a taken or skipped log within 30 minutes", () => {
+  it("does not count a dose with a taken or skipped log for that same time, allowing a few minutes for clock skew", () => {
     const log = (minutes: number, status = "taken") => ({ item_id: "i-1", scheduled_for: new Date(dueAt.getTime() + minutes * 60_000).toISOString(), status });
     expect(findMissedDoses([item()], [log(0, "skipped")], [], now).missed).toHaveLength(0);
     expect(findMissedDoses([item()], [log(0)], [], now).missed).toHaveLength(0);
-    expect(findMissedDoses([item()], [log(-30)], [], now).missed).toHaveLength(0);
-    expect(findMissedDoses([item()], [log(30)], [], now).missed).toHaveLength(0);
-    expect(findMissedDoses([item()], [log(31)], [], now).missed).toHaveLength(1);
+    expect(findMissedDoses([item()], [log(-5)], [], now).missed).toHaveLength(0);
+    expect(findMissedDoses([item()], [log(5)], [], now).missed).toHaveLength(0);
+    expect(findMissedDoses([item()], [log(6)], [], now).missed).toHaveLength(1);
+    expect(findMissedDoses([item()], [log(30)], [], now).missed).toHaveLength(1);
+  });
+
+  it("a taken log for a later dose does not clear an earlier dose of the same medicine", () => {
+    const twoDoses = item({ times: ["09:00", "09:30"] });
+    const laterLog = { item_id: "i-1", scheduled_for: ist("2026-10-12 09:30").toISOString(), status: "taken" };
+    const r = findMissedDoses([twoDoses], [laterLog], [], now);
+    expect(r.missed).toHaveLength(1);
+    expect(r.missed[0].due.toISOString()).toBe(ist("2026-10-12 09:00").toISOString());
+  });
+
+  it("an exact log belongs to its own dose when two doses are five minutes apart", () => {
+    const twoDoses = item({ times: ["09:00", "09:05"] });
+    const laterLog = { item_id: "i-1", scheduled_for: ist("2026-10-12 09:05").toISOString(), status: "taken" };
+    const r = findMissedDoses([twoDoses], [laterLog], [], now);
+    expect(r.missed).toHaveLength(1);
+    expect(r.missed[0].due.toISOString()).toBe(ist("2026-10-12 09:00").toISOString());
   });
 
   it("still counts a dose the patient logged as missed, so the caregiver hears about it", () => {
@@ -122,12 +150,21 @@ function memoryDb(seed: Record<string, Row[]>) {
       let op: "select" | "delete" | "upsert" = "select";
       let upserts: Row[] = [];
       let ignoreDuplicates = false;
+      let limitN: number | null = null;
+      let sortCol: string | null = null;
+      let sortAsc = true;
+      let rangeFrom = 0;
+      let rangeTo = Number.POSITIVE_INFINITY;
       const same = (a: Row, b: Row) => a.item_id === b.item_id && time(a.scheduled_for) === time(b.scheduled_for);
       const chain = {
         select: () => chain,
         eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), chain),
         in: (c: string, list: unknown[]) => (filters.push((r) => list.includes(r[c])), chain),
         gte: (c: string, v: unknown) => (filters.push((r) => time(r[c]) >= time(v)), chain),
+        gt: (c: string, v: unknown) => (filters.push((r) => String(r[c] ?? "") > String(v)), chain),
+        order: (c: string, opts: { ascending?: boolean } = {}) => ((sortCol = c), (sortAsc = opts.ascending ?? true), chain),
+        limit: (n: number) => ((limitN = n), chain),
+        range: (from: number, to: number) => ((rangeFrom = from), (rangeTo = to), chain),
         delete: () => ((op = "delete"), chain),
         upsert: (rows: Row[], opts: { ignoreDuplicates?: boolean }) => ((op = "upsert"), (upserts = rows), (ignoreDuplicates = !!opts.ignoreDuplicates), chain),
         then: (resolve: (v: { data: Row[] | null; error: null }) => unknown) => {
@@ -149,7 +186,18 @@ function memoryDb(seed: Record<string, Row[]>) {
             }
             return resolve({ data: inserted, error: null });
           }
-          return resolve({ data: table(name).filter((r) => filters.every((f) => f(r))).map((r) => ({ ...r })), error: null });
+          const rows = table(name).filter((r) => filters.every((f) => f(r)));
+          if (sortCol) {
+            const col = sortCol;
+            rows.sort((a, b) => {
+              const av = String(a[col] ?? "");
+              const bv = String(b[col] ?? "");
+              return sortAsc ? (av < bv ? -1 : av > bv ? 1 : 0) : av > bv ? -1 : av < bv ? 1 : 0;
+            });
+          }
+          // One PostgREST request answers at most 1000 rows: a read with no limit is silently cut there.
+          const end = rangeTo === Number.POSITIVE_INFINITY ? Math.min(rows.length, limitN ?? 1000) : Math.min(rangeTo + 1, rangeFrom + 1000);
+          return resolve({ data: rows.slice(rangeFrom, end).map((r) => ({ ...r })), error: null });
         },
       };
       return chain;
@@ -158,11 +206,11 @@ function memoryDb(seed: Record<string, Row[]>) {
   return { sb: client as unknown as SupabaseClient, tables, requests, table };
 }
 
-const ok = (n: number): PushResult => ({ sent: n, failed: 0, invalidTokens: [] });
+const ok = (n: number): PushResult => ({ sent: n, failed: 0, invalidTokens: [], sentMessages: [] });
 
 function world(extra: Record<string, Row[]> = {}) {
   return memoryDb({
-    care_links: [{ patient_id: "p-1", caregiver_id: "c-1", status: "active" }],
+    care_links: [{ id: "link-1", patient_id: "p-1", caregiver_id: "c-1", status: "active" }],
     prescription_items: [{ id: "i-1", patient_id: "p-1", times: ["09:00", "21:00"], start_date: "2026-10-01", end_date: null, active: true }],
     dose_logs: [],
     missed_dose_alerts: [],
@@ -240,7 +288,7 @@ describe("runMissedDoseCheck", () => {
   it("does nothing for a patient without an active caregiver", async () => {
     const send = vi.fn(async () => ok(0));
     expect(await runMissedDoseCheck(world({ care_links: [] }).sb, send, now)).toEqual({ checked: 0, alerts_sent: 0 });
-    expect(await runMissedDoseCheck(world({ care_links: [{ patient_id: "p-1", caregiver_id: "c-1", status: "revoked" }] }).sb, send, now)).toEqual({
+    expect(await runMissedDoseCheck(world({ care_links: [{ id: "link-1", patient_id: "p-1", caregiver_id: "c-1", status: "revoked" }] }).sb, send, now)).toEqual({
       checked: 0,
       alerts_sent: 0,
     });
@@ -250,8 +298,8 @@ describe("runMissedDoseCheck", () => {
   it("sends to every phone of every caregiver but counts one alert for the dose", async () => {
     const db = world({
       care_links: [
-        { patient_id: "p-1", caregiver_id: "c-1", status: "active" },
-        { patient_id: "p-1", caregiver_id: "c-2", status: "active" },
+        { id: "link-1", patient_id: "p-1", caregiver_id: "c-1", status: "active" },
+        { id: "link-2", patient_id: "p-1", caregiver_id: "c-2", status: "active" },
       ],
       push_tokens: [
         { user_id: "c-1", token: "ExponentPushToken[a]" },
@@ -287,9 +335,32 @@ describe("runMissedDoseCheck", () => {
     expect(await runMissedDoseCheck(db.sb, send, ist("2026-10-12 10:45"))).toEqual({ checked: 1, alerts_sent: 1 });
   });
 
+  it("keeps the doses whose push already went out when the send fails halfway, and retries only the rest", async () => {
+    const patients = Array.from({ length: 150 }, (_, i) => `p-${i}`);
+    const db = memoryDb({
+      care_links: patients.map((p, i) => ({ id: `link-${String(i).padStart(3, "0")}`, patient_id: p, caregiver_id: "c-1", status: "active" })),
+      prescription_items: patients.map((p, i) => ({ id: `i-${i}`, patient_id: p, times: ["09:00"], start_date: "2026-10-01", end_date: null, active: true })),
+      dose_logs: [],
+      missed_dose_alerts: [],
+      push_tokens: [{ user_id: "c-1", token: "ExponentPushToken[care1]" }],
+      profiles: patients.map((p) => ({ id: p, full_name: p })),
+    });
+    // The first chunk of 100 went out, then the push service failed.
+    const failingSend = vi.fn(async (messages: PushMessage[]) => {
+      const sent = messages.slice(0, 100);
+      throw new PartialPushError({ sent: 100, failed: 0, invalidTokens: [], sentMessages: sent });
+    });
+    await expect(runMissedDoseCheck(db.sb, failingSend, now)).rejects.toBeInstanceOf(PartialPushError);
+    expect(db.table("missed_dose_alerts")).toHaveLength(100);
+
+    const send = vi.fn(async (messages: PushMessage[]) => ok(messages.length));
+    expect(await runMissedDoseCheck(db.sb, send, ist("2026-10-12 10:45"))).toEqual({ checked: 150, alerts_sent: 50 });
+    expect(send.mock.calls[0][0]).toHaveLength(50);
+  });
+
   it("does not count an alert nobody received: when every ticket failed the dose is given back and tried again", async () => {
     const db = world();
-    const refused = vi.fn(async (): Promise<PushResult> => ({ sent: 0, failed: 1, invalidTokens: [] }));
+    const refused = vi.fn(async (): Promise<PushResult> => ({ sent: 0, failed: 1, invalidTokens: [], sentMessages: [] }));
     expect(await runMissedDoseCheck(db.sb, refused, now)).toEqual({ checked: 1, alerts_sent: 0 });
     expect(db.table("missed_dose_alerts")).toHaveLength(0);
 
@@ -305,7 +376,7 @@ describe("runMissedDoseCheck", () => {
         { user_id: "c-1", token: "ExponentPushToken[alive]" },
       ],
     });
-    const send = vi.fn(async (): Promise<PushResult> => ({ sent: 1, failed: 0, invalidTokens: ["ExponentPushToken[dead]"] }));
+    const send = vi.fn(async (): Promise<PushResult> => ({ sent: 1, failed: 0, invalidTokens: ["ExponentPushToken[dead]"], sentMessages: [] }));
     expect(await runMissedDoseCheck(db.sb, send, now)).toEqual({ checked: 1, alerts_sent: 1 });
     expect(db.table("push_tokens").map((t) => t.token)).toEqual(["ExponentPushToken[alive]"]);
     expect(db.table("missed_dose_alerts")).toHaveLength(1);
@@ -328,6 +399,26 @@ describe("runMissedDoseCheck", () => {
     }
   });
 
+  it("still checks the patient past the 1000th active care link (#693)", async () => {
+    const pad = (n: number) => String(n).padStart(4, "0");
+    const links = Array.from({ length: 1001 }, (_, i) => ({
+      id: `link-${pad(i + 1)}`,
+      patient_id: `p-${pad(i + 1)}`,
+      caregiver_id: "c-1",
+      status: "active",
+    }));
+    const db = world({
+      care_links: links,
+      // Only the last link's patient has a medicine due: it sits past the server's 1000-row cap.
+      prescription_items: [{ id: "i-1001", patient_id: "p-1001", times: ["09:00"], start_date: "2026-10-01", end_date: null, active: true }],
+      profiles: [{ id: "p-1001", full_name: "Aryan Sharma" }],
+    });
+    const send = vi.fn(async (messages: PushMessage[]) => ok(messages.length));
+    expect(await runMissedDoseCheck(db.sb, send, now)).toEqual({ checked: 1, alerts_sent: 1 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0][0]).toMatchObject({ to: "ExponentPushToken[care1]", data: { patient_id: "p-1001", item_id: "i-1001" } });
+  });
+
   it("shows only the first name on the lock screen", async () => {
     const db = world({ profiles: [{ id: "p-1", full_name: "  Aryan Kumar Sharma " }] });
     const send = vi.fn(async (messages: PushMessage[]) => ok(messages.length));
@@ -340,7 +431,7 @@ describe("runMissedDoseCheck", () => {
   it("handles each patient of a large family list, reading ids 100 at a time", async () => {
     const patients = Array.from({ length: 205 }, (_, i) => `p-${i}`);
     const db = memoryDb({
-      care_links: patients.map((p) => ({ patient_id: p, caregiver_id: "c-1", status: "active" })),
+      care_links: patients.map((p, i) => ({ id: `link-${String(i).padStart(3, "0")}`, patient_id: p, caregiver_id: "c-1", status: "active" })),
       prescription_items: patients.map((p, i) => ({ id: `i-${i}`, patient_id: p, times: ["09:00"], start_date: "2026-10-01", end_date: null, active: true })),
       dose_logs: [],
       missed_dose_alerts: [],
