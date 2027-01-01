@@ -221,7 +221,7 @@ describe("POST /api/doctors/verify", () => {
   it("answers 404 when an admin checks a doctor who does not exist", async () => {
     asAdmin();
     db.rows.doctors = [];
-    const res = await post({ doctor_id: OTHER_USER_ID, decision: "approve", reg_no: "1", state_council: "Delhi Medical Council", year: null, note: "" });
+    const res = await post({ doctor_id: OTHER_USER_ID, decision: "approve", reg_no: "1", state_council: "Delhi Medical Council", year: null, note: "checked" });
     expect(res.status).toBe(404);
   });
 
@@ -245,6 +245,16 @@ describe("POST /api/doctors/verify", () => {
     // The registration number is capped at 40 chars, like the admin check schema for the same column.
     expect((await post({ ...send, reg_no: "1".repeat(40) })).status).toBe(200);
     expect((await post({ ...send, reg_no: "1".repeat(41) })).status).toBe(400);
+  });
+
+  it("still refuses a doctor who sends a decision along with their own registration fields", async () => {
+    // The decision check reads the body the route parsed, not a raw read (issue #666): a doctor body
+    // carrying a decision is refused even when every doctor field is present, and nothing is saved.
+    const res = await post({ ...send, decision: "approve" });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { message: string } };
+    expect(body.error.message).toBe("Only an admin can record a check. Send your registration number and state council.");
+    expect(row(USER_ID).reg_no).toBe("old-reg");
   });
 
   it("rejects a registration year outside 1950 to the current year with 400 and saves nothing", async () => {
