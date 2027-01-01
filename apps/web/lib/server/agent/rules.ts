@@ -2,6 +2,7 @@
 // Rules decide; a model may only write words later. Each returns null or one proposal draft.
 
 import { addDays, getRefillStatus } from "@vyana/shared";
+import { istDate } from "../dates";
 
 export type ProposalKind = "refill_due" | "lab_recheck" | "missed_dose_pattern";
 
@@ -94,7 +95,10 @@ export function missedDosePatternRule(input: MissedDosePatternInput): ProposalDr
   const { today, itemId, medicineName, logs, hasCaregiver } = input;
   const weekStart = addDays(today, -6);
   const missed = logs.filter((log) => {
-    const day = log.scheduled_for.slice(0, 10);
+    // scheduled_for is a UTC timestamp; the window is India calendar days, so
+    // convert first — slicing the UTC date drops a dose taken just after
+    // midnight IST (00:00–05:29 IST is still the previous UTC day).
+    const day = istDate(new Date(log.scheduled_for));
     return log.status === "missed" && day >= weekStart && day <= today;
   }).length;
   if (missed < 3) return null;
@@ -102,7 +106,10 @@ export function missedDosePatternRule(input: MissedDosePatternInput): ProposalDr
     kind: "missed_dose_pattern",
     title: "A few doses of " + medicineName + " were missed this week",
     reason: missed + " doses were marked missed in the last 7 days.",
-    dedupe_key: "missed:" + itemId + ":" + weekStart,
+    // No date in the key: the loop dedupes against pending cards only, and a decided or
+    // expired card frees the key, so one pending card per item is enough. A rolling
+    // window date would mint a fresh card every day while the first is still pending.
+    dedupe_key: "missed:" + itemId,
     expires_in_days: 3,
     evidence: [{ table: "dose_logs", id: itemId, label: "Dose log of the last 7 days" }],
     payload: { item_id: itemId, missed, suggest: hasCaregiver ? "tell_caregiver" : "tell_doctor" },
