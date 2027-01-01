@@ -1114,6 +1114,49 @@ export type Database = {
           },
         ]
       }
+      late_dose_pushes: {
+        Row: {
+          caregiver_sent_at: string | null
+          id: string
+          item_id: string
+          patient_id: string
+          scheduled_for: string
+          sent_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          caregiver_sent_at?: string | null
+          id?: string
+          item_id: string
+          patient_id: string
+          scheduled_for: string
+          sent_at?: string | null
+        }
+        Update: {
+          caregiver_sent_at?: string | null
+          id?: string
+          item_id?: string
+          patient_id?: string
+          scheduled_for?: string
+          sent_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "late_dose_pushes_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "prescription_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "late_dose_pushes_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       lab_reports: {
         Row: {
           created_at: string
@@ -1498,6 +1541,40 @@ export type Database = {
         }
         Relationships: []
       }
+      price_observations: {
+        Row: {
+          id: string
+          medicine_key: string
+          observed_at: string
+          pack: string | null
+          price_inr: number | null
+          source: string
+          status: string
+          url: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          id?: string
+          medicine_key: string
+          observed_at?: string
+          pack?: string | null
+          price_inr?: number | null
+          source: string
+          status: string
+          url?: string | null
+        }
+        Update: {
+          id?: string
+          medicine_key?: string
+          observed_at?: string
+          pack?: string | null
+          price_inr?: number | null
+          source?: string
+          status?: string
+          url?: string | null
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           allergies: string[]
@@ -1508,6 +1585,7 @@ export type Database = {
           full_name: string | null
           gender: string | null
           id: string
+          late_dose_nudge: boolean
           onboarded: boolean
           phone: string | null
           preferred_language: string
@@ -1523,6 +1601,7 @@ export type Database = {
           full_name?: string | null
           gender?: string | null
           id: string
+          late_dose_nudge?: boolean
           onboarded?: boolean
           phone?: string | null
           preferred_language?: string
@@ -1537,6 +1616,7 @@ export type Database = {
           full_name?: string | null
           gender?: string | null
           id?: string
+          late_dose_nudge?: boolean
           onboarded?: boolean
           phone?: string | null
           preferred_language?: string
@@ -1598,6 +1678,116 @@ export type Database = {
           {
             foreignKeyName: "rate_limits_user_id_fkey"
             columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      review_events: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          from_status: string | null
+          id: string
+          note: string | null
+          request_id: string
+          to_status: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          from_status?: string | null
+          id?: string
+          note?: string | null
+          request_id: string
+          to_status: string
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          from_status?: string | null
+          id?: string
+          note?: string | null
+          request_id?: string
+          to_status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "review_events_actor_id_fkey"
+            columns: ["actor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_events_request_id_fkey"
+            columns: ["request_id"]
+            isOneToOne: false
+            referencedRelation: "review_requests"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      review_requests: {
+        Row: {
+          ai_text: string
+          created_at: string
+          decided_at: string | null
+          doctor_id: string | null
+          edited_text: string | null
+          expires_at: string | null
+          id: string
+          patient_id: string
+          sources: Json
+          status: string
+          subject_id: string
+          subject_type: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          ai_text: string
+          created_at?: string
+          decided_at?: string | null
+          doctor_id?: string | null
+          edited_text?: string | null
+          expires_at?: string | null
+          id?: string
+          patient_id: string
+          sources?: Json
+          status?: string
+          subject_id: string
+          subject_type: string
+          updated_at?: string
+        }
+        Update: {
+          ai_text?: string
+          created_at?: string
+          decided_at?: string | null
+          doctor_id?: string | null
+          edited_text?: string | null
+          expires_at?: string | null
+          id?: string
+          patient_id?: string
+          sources?: Json
+          status?: string
+          subject_id?: string
+          subject_type?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "review_requests_doctor_id_fkey"
+            columns: ["doctor_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "review_requests_patient_id_fkey"
+            columns: ["patient_id"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -1752,6 +1942,54 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "vitals_patient_id_fkey"
+            columns: ["patient_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      weekly_summaries: {
+        Row: {
+          computed_at: string
+          days_covered: number
+          doses_due: number
+          doses_taken: number
+          id: string
+          patient_id: string
+          rule_flags: Json
+          sleep_avg_minutes: number | null
+          steps_avg: number | null
+          week_start: string
+        }
+        ComputedFields: never
+        Insert: {
+          computed_at?: string
+          days_covered?: number
+          doses_due?: number
+          doses_taken?: number
+          id?: string
+          patient_id: string
+          rule_flags?: Json
+          sleep_avg_minutes?: number | null
+          steps_avg?: number | null
+          week_start: string
+        }
+        Update: {
+          computed_at?: string
+          days_covered?: number
+          doses_due?: number
+          doses_taken?: number
+          id?: string
+          patient_id?: string
+          rule_flags?: Json
+          sleep_avg_minutes?: number | null
+          steps_avg?: number | null
+          week_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "weekly_summaries_patient_id_fkey"
             columns: ["patient_id"]
             isOneToOne: false
             referencedRelation: "profiles"
@@ -1979,6 +2217,7 @@ export type Database = {
         }[]
       }
       expire_proposals: { Args: Record<PropertyKey, never>; Returns: number }
+      expire_review_requests: { Args: Record<PropertyKey, never>; Returns: number }
       hit_rate_limit: {
         Args: {
           p_bucket: string
@@ -2025,6 +2264,35 @@ export type Database = {
       run_missed_dose_check: {
         Args: Record<PropertyKey, never>
         Returns: undefined
+      }
+      transition_review: {
+        Args: {
+          p_edited_text?: string
+          p_id: string
+          p_note?: string
+          p_to: string
+        }
+        Returns: {
+          ai_text: string
+          created_at: string
+          decided_at: string | null
+          doctor_id: string
+          edited_text: string | null
+          expires_at: string | null
+          id: string
+          patient_id: string
+          sources: Json
+          status: string
+          subject_id: string
+          subject_type: string
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "review_requests"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
     }
     Enums: {
