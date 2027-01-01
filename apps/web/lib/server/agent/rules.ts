@@ -3,7 +3,8 @@ import "server-only";
 // The decision rules of the care agent: pure functions, no database, no model, no network.
 // Rules decide; a model may only write words later. Each returns null or one proposal draft.
 
-import { addDays, getRefillStatus, istDayOf, normaliseTestName } from "@vyana/shared";
+import { addDays, getRefillStatus, istDayOf, isValidLocalDate, normaliseTestName } from "@vyana/shared";
+import { log } from "../log";
 
 /** The test name as a dedupe key part: a bracketed expansion names the same test, so it is dropped before normalising. */
 function keyTestName(test: string): string {
@@ -76,6 +77,10 @@ export function labRecheckRule(input: LabRecheckInput): ProposalDraft | null {
   const { test, every_days } = followUp;
   if (!Number.isInteger(every_days) || every_days < 7 || every_days > 730) return null;
   if (lastMeasuredOn === null) return null;
+  if (!isValidLocalDate(lastMeasuredOn)) {
+    log({ event: "lab_recheck_bad_date", test });
+    return null;
+  }
   const due = addDays(lastMeasuredOn, every_days);
   if (today < due) return null;
   return {

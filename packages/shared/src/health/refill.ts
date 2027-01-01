@@ -4,7 +4,7 @@
 
 import { DEFAULT_TIMES, type FrequencyType } from "../constants";
 import type { DbDoseLog, DbPrescriptionItem } from "../db/types";
-import { addDays, daysBetween, formatLocalDate } from "./dates";
+import { addDays, daysBetween, formatLocalDate, isValidLocalDate } from "./dates";
 
 export type RefillItem = Pick<DbPrescriptionItem, "id" | "dose" | "times" | "quantity_total" | "refill_alert_days" | "active" | "end_date">;
 
@@ -92,7 +92,7 @@ export function deriveRefillStatus(
   if (!input.active) return { units_left: unitsLeft, days_left: daysLeft, refill_due: false };
 
   const todayText = formatLocalDate(today);
-  if (input.end_date) {
+  if (input.end_date && isValidLocalDate(input.end_date)) {
     const daysToEnd = daysBetween(todayText, input.end_date);
     if (daysToEnd < 0) return { units_left: unitsLeft, days_left: daysLeft, refill_due: false }; // course is over
     if (daysLeft !== null && daysToEnd < daysLeft) return { units_left: unitsLeft, days_left: daysLeft, refill_due: false }; // finishes first
