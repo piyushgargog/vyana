@@ -73,10 +73,14 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
     else if (!notChecked.includes(name)) notChecked.push(name);
   }
 
-  // A saved result for the same medicines, less than a week old.
+  // A saved result for the same medicines and the same table version, less than a week old.
+  // The version is part of the key: a table update must not keep serving an answer that
+  // predates it, since a new entry can add an interaction the saved answer omits.
   const admin = supabaseAdmin();
   // SHA-256: the key is built from health data (medicine names).
-  const medicinesKey = createHash("sha256").update(JSON.stringify(known.map((m) => `${m.name}|${m.salts.join("+")}`).sort())).digest("hex");
+  const medicinesKey = createHash("sha256")
+    .update(JSON.stringify([INTERACTIONS_VERSION, known.map((m) => `${m.name}|${m.salts.join("+")}`).sort()]))
+    .digest("hex");
   const { data: saved } = await admin
     .from("interaction_checks")
     .select("id, result_json, created_at")
@@ -109,10 +113,14 @@ export async function checkInteractions(authed: AuthedUser, body: InteractionsRe
   });
 
   // Every pair of known medicines the table does not cover is said to be not checked.
+  // The first lookup already knows which pairs it covers: each hit names the two medicines it
+  // covers, so the uncovered pairs come from that hit list instead of a second lookup per pair.
+  const covered = new Set(tableHits.map((h) => [...h.medicines].sort().join("|")));
   const uncovered: string[] = [];
   for (let i = 0; i < known.length; i++) {
     for (let j = i + 1; j < known.length; j++) {
-      if (lookupInteractions([joined(known[i]), joined(known[j])]).length === 0) uncovered.push(`${known[i].name} + ${known[j].name}`);
+      const pair = [joined(known[i]), joined(known[j])].sort().join("|");
+      if (!covered.has(pair)) uncovered.push(`${known[i].name} + ${known[j].name}`);
     }
   }
   for (const pair of uncovered.slice(0, MAX_PAIRS)) notChecked.push(`${pair} (not in the reviewed list yet)`);
