@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TextStreamPart, ToolSet } from "ai";
 import { ReplyGuard, readyLength } from "@/lib/server/assistant/guard";
-import { historyFrom, isDoseQuestion, streamAnswerOf } from "@/lib/server/assistant/chat";
+import { historyFrom, isDoseQuestion, sessionTitle, streamAnswerOf } from "@/lib/server/assistant/chat";
 import { assistantTools } from "@/lib/server/assistant/tools";
 import { isTrustedHealthUrl } from "@/lib/server/tinyfish/sources";
 
@@ -240,7 +240,7 @@ describe("streamAnswerOf (what the ai_runs row records for a streamed reply)", (
 
 describe("isDoseQuestion", () => {
   it("finds questions about how much, how often or changing a medicine", () => {
-    for (const q of ["How many Dolo 650 can I take in a day?", "Can I take 2 Pan 40 instead of 1?", "Insulin kitna badhana chahiye?", "Can I skip my thyroid tablet on weekends?", "दवा कितनी लेनी है?", "Should I double my metformin?", "Should I double my Thyronorm?", "Can I reduce my insulin?"]) {
+    for (const q of ["How many Dolo 650 can I take in a day?", "Can I take 2 Pan 40 instead of 1?", "Insulin kitna badhana chahiye?", "Can I skip my thyroid tablet on weekends?", "à¤¦à¤µà¤¾ à¤•à¤¿à¤¤à¤¨à¥€ à¤²à¥‡à¤¨à¥€ à¤¹à¥ˆ?", "Should I double my metformin?", "Should I double my Thyronorm?", "Can I reduce my insulin?"]) {
       expect(isDoseQuestion(q), q).toBe(true);
     }
     for (const q of ["What is the Ayushman Bharat scheme?", "My HbA1c is 7.4, is that high?"]) expect(isDoseQuestion(q), q).toBe(false);
@@ -250,5 +250,22 @@ describe("isDoseQuestion", () => {
     for (const q of ["How can I reduce my sugar?", "How do I double my walking?", "Kitna time lagega?", "What does dose mean?"]) {
       expect(isDoseQuestion(q), q).toBe(false);
     }
+  });
+});
+
+describe("sessionTitle", () => {
+  it("keeps an emoji whole when it sits across the 60 mark", () => {
+    const question = `${"a".repeat(59)}ðŸ˜€ and more`;
+    expect(sessionTitle(question)).toBe(`${"a".repeat(59)}ðŸ˜€`);
+    expect([...sessionTitle(question)].length).toBe(60);
+  });
+
+  it("caps a long question at 60 code points", () => {
+    expect(sessionTitle("a".repeat(100))).toBe("a".repeat(60));
+    expect(sessionTitle(`${"ðŸ˜€"}${"a".repeat(100)}`)).toBe(`${"ðŸ˜€"}${"a".repeat(59)}`);
+  });
+
+  it("leaves a short question unchanged", () => {
+    expect(sessionTitle("Can I take Dolo 650?")).toBe("Can I take Dolo 650?");
   });
 });

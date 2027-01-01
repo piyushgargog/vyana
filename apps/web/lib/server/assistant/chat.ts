@@ -24,7 +24,7 @@ import { scriptedAssistantModel } from "./mock-model";
 import { ASSISTANT_PROMPT_VERSION, EMERGENCY_NOTICE, assistantSystemPrompt } from "./system-prompt";
 import { assistantTools } from "./tools";
 
-/** The assistant chat (SPEC §11, PLAN §6.4, ADR-043). */
+/** The assistant chat (SPEC Â§11, PLAN Â§6.4, ADR-043). */
 
 const HISTORY = 20;
 const MAX_TEXT = 4_000;
@@ -35,7 +35,7 @@ const MAX_TEXT = 4_000;
  */
 const HISTORY_CHARS = 6_000;
 /** Separates messages while the whole history is redacted in one pass (one placeholder per person). */
-const SEPARATOR = "\n\n␞\n\n";
+const SEPARATOR = "\n\nâž\n\n";
 /**
  * Words that put a bare change or quantity word next to a medicine: dose words, medicine forms, and the brand and salt
  * names the interaction table already verifies (`pnpm verify:brands`). A medicine the table does not list cannot anchor
@@ -59,11 +59,11 @@ const DOSE_ANCHOR = new Set<string>([
   "drop",
   "drops",
   "dawai",
-  "दवा",
-  "दवाई",
+  "à¤¦à¤µà¤¾",
+  "à¤¦à¤µà¤¾à¤ˆ",
   "goli",
-  "गोली",
-  "गोलियां",
+  "à¤—à¥‹à¤²à¥€",
+  "à¤—à¥‹à¤²à¤¿à¤¯à¤¾à¤‚",
   "goliyan",
   "mg",
   "ml",
@@ -84,9 +84,9 @@ const WEAK_DOSE_WORD = new Set([
   "kitni",
   "badha",
   "chhod",
-  "कितनी",
-  "कितना",
-  "खुराक",
+  "à¤•à¤¿à¤¤à¤¨à¥€",
+  "à¤•à¤¿à¤¤à¤¨à¤¾",
+  "à¤–à¥à¤°à¤¾à¤•",
 ]);
 
 /** Words, keeping Devanagari vowel signs attached (they are marks, not letters). */
@@ -167,13 +167,21 @@ function chatModel(): LanguageModel {
 }
 
 /**
+ * The title of a new chat session: the first 60 code points of the question.
+ * The cap counts code points, not UTF-16 units: slicing at 60 units can split
+ * an astral character in half, and the lone surrogate left behind has no UTF-8
+ * encoding, so Postgres rejects the insert and the whole chat request errors.
+ */
+export const sessionTitle = (text: string): string => [...text].slice(0, 60).join("");
+
+/**
  * What the `ai_runs` row of a streamed reply records (ADR-056), from the per-step attribution of `streamStepsOf`
  * (null entry = the primary answered that step, else the fallback's label; the list itself is null for a model
  * the pool does not track, e.g. the mock):
  * - untracked: the configured model, as before the pool recorded anything;
- * - no completed step (every candidate failed): no model and no provider — nothing answered the reply;
+ * - no completed step (every candidate failed): no model and no provider â€” nothing answered the reply;
  * - every step answered by the same model: that model (`fallback:<id>` for a fallback, like `runAi`);
- * - steps answered by different models: each step's label in order, joined with "," — the row names every
+ * - steps answered by different models: each step's label in order, joined with "," â€” the row names every
  *   model that produced part of the reply, and the provider stays empty unless all steps share one.
  */
 export function streamAnswerOf(steps: (string | null)[] | null, primary: string): { model: string | null; provider: string | null } {
@@ -194,7 +202,7 @@ async function openSession({ sb, user }: AuthedUser, sessionId: string | undefin
     if (!data) throw notFound("This conversation was not found.");
     return sessionId;
   }
-  const { data, error } = await sb.from("chat_sessions").insert({ user_id: user.id, title: firstText.slice(0, 60) }).select("id").single();
+  const { data, error } = await sb.from("chat_sessions").insert({ user_id: user.id, title: sessionTitle(firstText) }).select("id").single();
   if (error || !data) throw error ?? new Error("chat session not created");
   return (data as { id: string }).id;
 }
@@ -245,7 +253,7 @@ export async function assistantChat(authed: AuthedUser, body: ChatBody): Promise
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       writer.write({ type: "start", messageMetadata: { ai_run_id: runId } });
-      // Written by the server before the model runs, so it is always first (§2A rule 4).
+      // Written by the server before the model runs, so it is always first (Â§2A rule 4).
       if (emergency) writeText(writer, "emergency-notice", EMERGENCY_NOTICE[language]);
       const result = streamText({
         model,
