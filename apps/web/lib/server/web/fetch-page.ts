@@ -1,5 +1,5 @@
 import "server-only";
-import { TTL, cached, sha1 } from "../cache";
+import { TTL, cached, sha256 } from "../cache";
 import { log } from "../log";
 import { isOnAnyDomain, isWebMock } from "./domains";
 
@@ -191,7 +191,7 @@ export async function fetchPage(url: string, allowed: readonly string[], maxChar
     return { url, title: `[mock] ${url}`, text: (mockPages.get(url) ?? `# [mock] Page\n\nFixture text for ${url}. No real content was fetched.`).slice(0, maxChars) };
   }
   try {
-    const hit = await cached<CachedPage>(`page:${sha1(url)}`, "web_page", TTL.day, async () => {
+    const hit = await cached<CachedPage>(`page:${sha256(url)}`, "web_page", TTL.day, async () => {
       const got = await download(url, allowed);
       if (!got) return null;
       const { title, text } = htmlToText(got.html);
