@@ -2,7 +2,7 @@
 // Field names are final: JSON over HTTP is snake_case, the same as the DB columns.
 import { z } from "zod";
 
-export const ErrorCode = z.enum(["UNAUTHORIZED","FORBIDDEN","BAD_REQUEST","NOT_FOUND","UPSTREAM_TIMEOUT","UPSTREAM_ERROR","INTERNAL","RATE_LIMITED"]);
+export const ErrorCode = z.enum(["UNAUTHORIZED","FORBIDDEN","BAD_REQUEST","NOT_FOUND","UPSTREAM_TIMEOUT","UPSTREAM_ERROR","INTERNAL","RATE_LIMITED","PAYLOAD_TOO_LARGE"]);
 export const ApiErrorBody = z.object({ error: z.object({ code: ErrorCode, message: z.string() }) });
 
 // The regex alone accepts 2026-02-30, which JS date math silently rolls to March
@@ -473,9 +473,8 @@ export const ChatBody = z.object({
       z
         .object({
           role: z.enum(["system", "user", "assistant"]),
-          parts: z.array(z.object({ type: z.string(), text: z.string().max(4_000).optional() }).loose()).max(20),
-        })
-        .loose(),
+          parts: z.array(z.object({ type: z.string(), text: z.string().max(4_000).optional() })).max(20),
+        }),
     )
     .min(1)
     .max(100),
