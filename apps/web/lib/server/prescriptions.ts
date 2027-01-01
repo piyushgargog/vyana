@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { DEFAULT_TIMES, PrescriptionItem, isoDate, istDayOf, type PrescriptionExtractRes } from "@vyana/shared";
+import { DEFAULT_TIMES, PrescriptionItem, addDays, isoDate, istDayOf, type PrescriptionExtractRes } from "@vyana/shared";
 import { runAi } from "./ai";
 import { checkUploadPath, downloadUpload, readDocumentText } from "./documents";
 import { log } from "./log";
@@ -10,8 +10,8 @@ import { redact, restore } from "./safety/redact";
 import { evidenceFound, field, hasNumber } from "./safety/verbatim";
 
 /**
- * Prescription scan (SPEC §3, §2A, ADR-041): document text → redaction → extraction where every field quotes the
- * text → checks in code → saved for the patient to review before any reminder is set.
+ * Prescription scan (SPEC Â§3, Â§2A, ADR-041): document text â†’ redaction â†’ extraction where every field quotes the
+ * text â†’ checks in code â†’ saved for the patient to review before any reminder is set.
  */
 
 // The form / frequency / with-food lists live in the PrescriptionItem contract; the model is held to the same lists.
@@ -43,20 +43,14 @@ type Field<T> = { value: T | null; evidence: string | null };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 type Frequency = PrescriptionItem["frequency"];
 
 /**
  * Words that state a schedule no contract frequency can express: a weekly or monthly cadence, an alternate-day
  * cadence, or a weekday-only cadence. A duration phrase ("BD for a week") is not one: a cadence match that sits
- * inside a "for … weeks/months/days" phrase does not count, so only the cadence itself is judged. Used by
- * frequencyOf and verifyRx so both agree on what is unexpressible. Nothing here sanitizes input — the text is
- * only read, never rewritten — so no replace-based stripping is involved.
+ * inside a "for â€¦ weeks/months/days" phrase does not count, so only the cadence itself is judged. Used by
+ * frequencyOf and verifyRx so both agree on what is unexpressible. Nothing here sanitizes input â€” the text is
+ * only read, never rewritten â€” so no replace-based stripping is involved.
  */
 export function hasUnexpressibleSchedule(evidence: string | null): boolean {
   if (!evidence) return false;
@@ -78,16 +72,16 @@ export function hasUnexpressibleSchedule(evidence: string | null): boolean {
 }
 
 /**
- * How often a medicine is taken, read from the words the prescription uses (ADR-058, PLAN §2A rule 4): the model only
+ * How often a medicine is taken, read from the words the prescription uses (ADR-058, PLAN Â§2A rule 4): the model only
  * quotes them, the code says what they mean. `1-0-1` is twice a day. Returns null when the words don't say, and
- * also when they say a schedule the contract cannot express ("twice a week" is not BD) — verifyRx then flags it.
+ * also when they say a schedule the contract cannot express ("twice a week" is not BD) â€” verifyRx then flags it.
  */
 export function frequencyOf(evidence: string | null): Frequency | null {
   if (!evidence) return null;
   if (hasUnexpressibleSchedule(evidence)) return null;
   const e = evidence.toLowerCase();
   // Morning-noon-night style: three or four 0/1 doses, separated by - / x or spaces. Count the ones.
-  const pattern = e.match(/(?<![\d.])([01])\s*[-–—/x×]\s*([01])\s*[-–—/x×]\s*([01])(?:\s*[-–—/x×]\s*([01]))?(?![\d.])/);
+  const pattern = e.match(/(?<![\d.])([01])\s*[-â€“â€”/xÃ—]\s*([01])\s*[-â€“â€”/xÃ—]\s*([01])(?:\s*[-â€“â€”/xÃ—]\s*([01]))?(?![\d.])/);
   if (pattern) {
     const taken = pattern.slice(1).reduce((n, d) => n + (d === "1" ? 1 : 0), 0);
     return ({ 1: "OD", 2: "BD", 3: "TDS", 4: "QID" } as Record<number, Frequency>)[taken] ?? null;
@@ -323,7 +317,7 @@ export async function extractPrescription(
     }));
     const { data: itemRows, error: itemError } = await sb.from("prescription_items").insert(rows).select("id");
     if (itemError || !itemRows) {
-      // Nothing half-saved (SPEC §3 step 6): the header goes too, and a rollback that fails is logged, not silent (#709).
+      // Nothing half-saved (SPEC Â§3 step 6): the header goes too, and a rollback that fails is logged, not silent (#709).
       const { error: rollbackError } = await sb.from("prescriptions").delete().eq("id", prescriptionId);
       if (rollbackError) log({ event: "prescription_rollback_failed", prescription_id: prescriptionId });
       throw itemError ?? new Error("prescription items not saved");
