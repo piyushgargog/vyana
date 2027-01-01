@@ -4,18 +4,19 @@ import {
   buildMemory,
   buildTimeline,
   isShareScope,
+  istDayOf,
   MEMORY_LAB_POINTS,
   MEMORY_LAB_TESTS,
   type MemoryDoseLog,
   type MemoryLabValue,
   type MemoryMedicineItem,
   type MemoryVital,
+  type PrescriptionItem,
   type ShareRes,
   type ShareScope,
   type TimelineSources,
 } from "@vyana/shared";
 import { notFound } from "../errors";
-import { istDate } from "../dates";
 
 /** `share_links.token` is 24 random bytes as hex. Anything else cannot be a token, so it never reaches the database. */
 export const SHARE_TOKEN_FORMAT = /^[0-9a-f]{48}$/;
@@ -39,7 +40,7 @@ export function ageFromDob(dob: string | null, now: Date): number | null {
   if (!dob) return null;
   const [y, m, d] = dob.split("-").map(Number);
   if (!y || !m || !d) return null;
-  const [ty, tm, td] = istDate(now).split("-").map(Number);
+  const [ty, tm, td] = istDayOf(now.toISOString()).split("-").map(Number);
   let age = ty - y;
   if (tm < m || (tm === m && td < d)) age--;
   return age >= 0 ? age : null;
@@ -90,7 +91,7 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
   if (!row || row.revoked || new Date(row.expires_at).getTime() <= now.getTime()) throw notFound(GONE);
 
   const patient = row.patient_id;
-  const today = istDate(now);
+  const today = istDayOf(now.toISOString());
   const scopes: ShareScope[] = (row.scopes ?? []).filter(isShareScope);
 
   const [profile, conditions, items, contacts] = await Promise.all([
@@ -98,7 +99,7 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
       sb.from("profiles").select("full_name, dob, blood_group, allergies").eq("id", patient),
     ),
     rows<{ name: string }>(sb.from("conditions").select("name").eq("patient_id", patient).eq("active", true).order("created_at")),
-    rows<{ medicine_name: string; strength: string | null; dose: string | null; frequency: string; start_date: string | null; end_date: string | null; created_at: string }>(
+    rows<{ medicine_name: string; strength: string | null; dose: string | null; frequency: PrescriptionItem["frequency"]; start_date: string | null; end_date: string | null; created_at: string }>(
       sb.from("prescription_items").select("medicine_name, strength, dose, frequency, start_date, end_date, created_at").eq("patient_id", patient).eq("active", true).order("created_at"),
     ),
     row.kind === "medical_id"
@@ -162,7 +163,7 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
       scopes.includes("labs") ? fetchLabs(sb, patient) : Promise.resolve([] as MemoryLabValue[]),
       scopes.includes("vitals")
         ? rows<MemoryVital>(
-            sb.from("vitals").select("type, value, value2, unit, measured_at").eq("patient_id", patient).order("measured_at", { ascending: false }).limit(MEMORY_VITAL_ROWS),
+            sb.from("vitals").select("type, value, value2, unit, measured_at, source").eq("patient_id", patient).order("measured_at", { ascending: false }).limit(MEMORY_VITAL_ROWS),
           )
         : Promise.resolve([] as MemoryVital[]),
       scopes.includes("adherence")
