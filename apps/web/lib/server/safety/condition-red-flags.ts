@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Curated red flags per condition (PLAN §2A, ADR-044): the warning signs a care plan always shows for a condition,
  * whatever the fetched pages say. Pure data + lookup, no I/O.
@@ -9,6 +11,8 @@
  *   the quote. UK and US pages say "999" / "911": the app shows its own 108 / SOS button instead.
  * Changing the list needs a PROGRESS.md entry and a team review (EVALUATION §6 "Care plan red flags").
  */
+
+import { normalizeName } from "@vyana/shared";
 
 export interface RedFlagSource {
   title: string;
@@ -177,9 +181,9 @@ export const CONDITION_RED_FLAGS: readonly ConditionRedFlags[] = [
 ];
 
 function words(s: string): string[] {
-  return s
-    .normalize("NFKC")
-    .toLowerCase()
+  // `normalizeName` only collapses whitespace and trims, both of which the
+  // split below would do anyway, so the word list is unchanged.
+  return normalizeName(s)
     .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter(Boolean);
 }
