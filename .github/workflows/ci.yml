@@ -80,8 +80,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: npx --yes expo-doctor
+      - run: pnpm exec expo-doctor
         working-directory: apps/mobile
+        env:
+          EXPO_NO_TELEMETRY: "1"
       - name: Blocked Android permissions stay blocked
         working-directory: apps/mobile
         run: node ./scripts/check-android-permissions.mjs android/app/src/main/AndroidManifest.xml
