@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { CarePlan, findLastDone, istDayOf } from "@vyana/shared";
+import { CarePlan, findLastDone, istDayOf, takenDosesCap } from "@vyana/shared";
 import { isUniqueViolation } from "../errors";
 import {
   labRecheckRule,
@@ -169,11 +169,11 @@ async function draftsForPatient(
 
   // Two reads of the dose log, because the rules ask different questions:
   // - missed doses: only the last 14 days (the rule looks at 7; 14 leaves room for the timezone edge and a late run);
-  // - refill: every dose TAKEN from the active pack, because the rule subtracts them from the pack size. A 14 day
-  //   window would count too few, show more days left than there are, and the refill alert would come late. The
-  //   read is bounded by the pack (about one row per dose of an active item), not by the patient's history.
-  // Both reads page (readChunked): one unbounded request would silently stop at the server's row
-  // cap, undercounting taken doses — a late refill alert — or dropping missed doses.
+  // - refill: the taken doses of the active pack, because the rule subtracts them from the pack size. A 14 day
+  //   window would count too few, show more days left than there are, and the refill alert would come late.
+  //   The read is capped per item at takenDosesCap: once the taken count reaches the pack size the units
+  //   left are zero, so rows past the cap cannot change the answer, and an item with no pack size needs
+  //   no taken row at all (the refill rule never fires for it). Both reads page past PostgREST's 1000-row cap.
   const itemIds = items.map((i) => i.id);
   const since = new Date(now.getTime() - LOG_WINDOW_DAYS * DAY_MS).toISOString();
   const logs =
@@ -188,18 +188,28 @@ async function draftsForPatient(
           if (cursor !== null) query = query.gt("id", cursor);
           return query.order("id").limit(ROW_PAGE);
         });
-  const takenLogs =
-    items.length === 0
-      ? []
-      : await readChunked<LogRow>(itemIds, (part, cursor) => {
-          let query = sb
-            .from("dose_logs")
-            .select("id, item_id, scheduled_for, status")
-            .in("item_id", part)
-            .eq("status", "taken");
-          if (cursor !== null) query = query.gt("id", cursor);
-          return query.order("id").limit(ROW_PAGE);
-        });
+  const takenLogs: LogRow[] = [];
+  for (const item of items) {
+    const cap = takenDosesCap(item);
+    if (cap === null) continue;
+    let cursor: string | null = null;
+    let read = 0;
+    while (read < cap) {
+      let query = sb
+        .from("dose_logs")
+        .select("id, item_id, scheduled_for, status")
+        .eq("item_id", item.id)
+        .eq("status", "taken");
+      if (cursor !== null) query = query.gt("id", cursor);
+      const { data, error } = await query.order("id").limit(Math.min(ROW_PAGE, cap - read));
+      if (error) throw error;
+      const rows = (data ?? []) as LogRow[];
+      if (rows.length === 0) break;
+      takenLogs.push(...rows);
+      read += rows.length;
+      cursor = rows[rows.length - 1].id;
+    }
+  }
   const logsOf = (itemId: string) => logs.filter((l) => l.item_id === itemId);
   const takenOf = (itemId: string) => takenLogs.filter((l) => l.item_id === itemId);
 
