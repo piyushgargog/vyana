@@ -213,6 +213,7 @@ All notable changes to Vyana are recorded here. The format follows [Keep a Chang
 - The deepmerge prototype-poisoning advisory (GHSA-gcqx-w48m-w2h4, no patch upstream) is recorded as an accepted risk in `.github/SECURITY.md` (#798).
 
 ### Fixed
+- Blood search polling now reports the real cache state (issue #684): a poll served from the 15 minute stock cache answers cached true, and a poll that refetched from e-RaktKosh answers cached false instead of always saying true.
 - The admin doctor check now pages through every verified doctor (issue #687): past 1000 verified doctors the unpaged read went blind, so a second account on the same registration could be approved until the database guard refused it with a raw error instead of the plain already linked message.
 - Chat history stays in step between the phone and the web: a chat started on one device is listed on the other when the assistant opens (the history is no longer kept for 5 minutes without a check), the saved chat is read again after every reply, and on the phone the first reply of a new chat no longer disappears (the guard the web already had).
 - A care plan no longer fails with a server error when the first model rejects its long answer (Groq `400 json_validate_failed`): the next model in the pool is tried. Every error that stops the model pool is now logged with its status and code.
