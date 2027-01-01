@@ -1,12 +1,13 @@
 import "server-only";
 import { z } from "zod";
-import { Language, type AiMeta, type TriageReq, type TriageRes } from "@vyana/shared";
-import { runAi } from "./ai";
+import { normalizeNameCompact, type AiMeta, type Language, type TriageReq, type TriageRes } from "@vyana/shared";
+import { aiMeta, runAi } from "./ai";
 import type { AuthedUser } from "./auth";
+import { resolveLanguage } from "./language";
 import { log } from "./log";
 import { TRIAGE_PROMPT_VERSION, TRIAGE_SYSTEM, triagePrompt } from "./prompts/triage";
 import { matchRedFlags, redFlagLabels } from "./safety/red-flags";
-import { redact } from "./safety/redact";
+import { knownNamesOf, redact } from "./safety/redact";
 import { supabaseAdmin } from "./supabase-admin";
 
 /**
@@ -52,14 +53,12 @@ export const DISCLAIMER: Record<Language, string> = {
   hinglish: "Yeh diagnosis nahi hai. Vyana sirf batata hai ki kahan dikhana hai; kya problem hai, yeh doctor decide karte hain.",
 };
 
-const squash = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
-
 /** Keeps names from the allowed list (ignoring case and spaces), in the model's order, at most 2. */
 export function matchDepartments(names: string[], allowed: string[]): string[] {
-  const byKey = new Map(allowed.map((a) => [squash(a), a]));
+  const byKey = new Map(allowed.map((a) => [normalizeNameCompact(a), a]));
   const out: string[] = [];
   for (const n of names) {
-    const hit = byKey.get(squash(n));
+    const hit = byKey.get(normalizeNameCompact(n));
     if (hit && !out.includes(hit)) out.push(hit);
   }
   return out.slice(0, MAX_DEPARTMENTS);
@@ -73,10 +72,8 @@ async function allowedDepartments(): Promise<string[]> {
   return names.includes(DEFAULT_DEPARTMENT) ? names : [...names, DEFAULT_DEPARTMENT];
 }
 
-const meta = (model: string, promptVersion: string): AiMeta => ({ model, prompt_version: promptVersion, generated_at: new Date().toISOString() });
-
 export async function triage({ user, profile }: AuthedUser, body: TriageReq): Promise<TriageRes> {
-  const language = body.language ?? Language.catch("en").parse(profile.preferred_language);
+  const language = resolveLanguage(body.language, profile.preferred_language);
 
   // 1. Fixed rules first: no model is involved in an emergency (§2A rule 4).
   const flags = matchRedFlags(`${body.symptoms} ${body.duration ?? ""}`);
@@ -87,13 +84,13 @@ export async function triage({ user, profile }: AuthedUser, body: TriageReq): Pr
       advice: ADVICE[language].emergency(""),
       red_flags: redFlagLabels(flags),
       disclaimer: DISCLAIMER[language],
-      ai: meta("rules", "red-flags"),
+      ai: aiMeta("rules", "red-flags"),
     };
   }
 
   // 2. The model only classifies, from redacted text and our department list.
   const allowed = await allowedDepartments();
-  const knownNames = profile.full_name ? [profile.full_name] : [];
+  const knownNames = knownNamesOf(profile.full_name);
   const symptoms = redact(body.symptoms, { knownNames }).text;
   const duration = body.duration ? redact(body.duration, { knownNames }).text : undefined;
 
@@ -120,7 +117,7 @@ export async function triage({ user, profile }: AuthedUser, body: TriageReq): Pr
   } catch (err) {
     // Unsure → see a doctor soon (§2A rule 6).
     log({ event: "triage_fallback", error: err instanceof Error ? err.name : "Error" });
-    ai = meta("fallback", TRIAGE_PROMPT_VERSION);
+    ai = aiMeta("fallback", TRIAGE_PROMPT_VERSION);
   }
   if (!departments.length) departments = [DEFAULT_DEPARTMENT];
 
