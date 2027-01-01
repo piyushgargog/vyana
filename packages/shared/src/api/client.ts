@@ -6,7 +6,6 @@ import {
   AgentDecideReq,
   AgentDecideRes,
   AgentProposalsRes,
-  AiUsageTodayRes,
   ApiErrorBody,
   BasketCompareReq,
   BasketCompareRes,
@@ -28,7 +27,6 @@ import {
   JoinWaitlistRes,
   MeExportRes,
   OkRes,
-  PlansRes,
   LabsCompareReq,
   LabsCompareRes,
   MedicinesCompareReq,
@@ -84,7 +82,9 @@ export type ApiClientOptions = {
 export type ApiClient = {
   /** True when this client answers from the fixtures (no network, no database): hooks that can read the real data check it. */
   useMocks: boolean;
-  /** Care agent proposals (#304, provisional contract): list what is pending; decide one. */
+  /** Care agent proposals (#304): list what is pending; decide one. Mock mode only — no
+   *  /api/agent/proposals route exists; on the real app the hooks read and decide the
+   *  patient's own rows in agent_proposals through the database. */
   agentProposals: { list(): Promise<AgentProposalsRes>; decide(body: AgentDecideReq): Promise<AgentDecideRes> };
   /** A one-item basket job: poll `basket.job(job_id)` like a basket. */
   medicines: { compare(body: MedicinesCompareReq): Promise<BasketCompareRes> };
@@ -98,10 +98,11 @@ export type ApiClient = {
   hospitals: { info(body: HospitalInfoReq): Promise<HospitalInfoRes> };
   schemes: { pmjayHospitals(body: PmjayHospitalsReq): Promise<PmjayHospitalsRes> };
   doctors: { verify(body: DoctorVerifyReq): Promise<DoctorVerifyRes> };
-  /** Plans, the Family waitlist and today's AI usage (#305, provisional contract). */
-  plans: { current(): Promise<PlansRes> };
+  /** Family waitlist (#305): joins through the client until the form moves to the database
+   *  hook (open PR #529). The plan catalogue and today's AI usage are NOT here: the screens
+   *  read them from the database hooks (usePlans / useCurrentPlan, useMyAiUsageToday, #418),
+   *  and no /api/plans/me or /api/ai/usage-today route exists. */
   waitlist: { join(body: JoinWaitlistReq): Promise<JoinWaitlistRes> };
-  aiUsage: { today(): Promise<AiUsageTodayRes> };
   prescriptions: { extract(body: PrescriptionExtractReq): Promise<PrescriptionExtractRes> };
   reports: { analyze(body: ReportAnalyzeReq): Promise<ReportAnalyzeRes>; correctValue(body: LabValueCorrectReq): Promise<LabValueCorrectRes> };
   carePlans: { generate(body: GenerateCarePlanReq): Promise<GenerateCarePlanRes> };
@@ -275,17 +276,9 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     hospitals: { info: (body) => post("/api/hospitals/info", HospitalInfoReq, HospitalInfoRes, body, () => ({ ...mocks.hospitalInfoMock, hospital_id: body.hospital_id })) },
     schemes: { pmjayHospitals: (body) => post("/api/schemes/pmjay-hospitals", PmjayHospitalsReq, PmjayHospitalsRes, body, mocks.pmjayHospitalsMock) },
     doctors: { verify: (body) => post("/api/doctors/verify", DoctorVerifyReq, DoctorVerifyRes, body, mocks.doctorsVerifyMock) },
-    plans: {
-      current: () =>
-        request({ method: "GET", path: "/api/plans/me", resSchema: PlansRes, mock: mocks.plansMock }),
-    },
     waitlist: {
       // Mock mode uses the store so "already on the list" works within the session.
       join: (body) => post("/api/waitlist", JoinWaitlistReq, JoinWaitlistRes, body, (req) => mocks.joinWaitlistMock(req)),
-    },
-    aiUsage: {
-      today: () =>
-        request({ method: "GET", path: "/api/ai/usage-today", resSchema: AiUsageTodayRes, mock: mocks.aiUsageTodayMock }),
     },
     prescriptions: { extract: (body) => post("/api/prescriptions/extract", PrescriptionExtractReq, PrescriptionExtractRes, body, mocks.prescriptionsExtractMock) },
     reports: {
