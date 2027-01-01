@@ -59,7 +59,7 @@ function memoryDb(seed: Record<string, Row[]>) {
       if (fn !== "expire_proposals") throw new Error(`unknown rpc ${fn}`);
       let count = 0;
       for (const r of table("agent_proposals")) {
-        if (r.status === "pending" && r.expires_at && time(r.expires_at) <= Date.now()) {
+        if (r.status === "pending" && r.expires_at && time(r.expires_at) <= now.getTime()) {
           r.status = "expired";
           count += 1;
         }
