@@ -228,11 +228,11 @@ describe("runCareAgentLoop", () => {
     const db = world({
       prescription_items: [],
       dose_logs: [],
-      care_plans: [{ patient_id: "p-1", status: "approved", plan_json: plan }],
+      care_plans: [{ id: "cp-1", patient_id: "p-1", status: "approved", plan_json: plan }],
       lab_values: [
         // The other test first: the old fallback took the first row measured that day.
-        { patient_id: "p-1", test_name: "Total cholesterol", measured_on: "2026-06-01", report_id: "rep-other" },
-        { patient_id: "p-1", test_name: "Glycated Haemoglobin (HbA1c)", measured_on: "2026-06-01", report_id: "rep-hba1c" },
+        { id: "lv-1", patient_id: "p-1", test_name: "Total cholesterol", measured_on: "2026-06-01", report_id: "rep-other" },
+        { id: "lv-2", patient_id: "p-1", test_name: "Glycated Haemoglobin (HbA1c)", measured_on: "2026-06-01", report_id: "rep-hba1c" },
       ],
     });
     const result = await runCareAgentLoop(db.sb, now);
