@@ -23,7 +23,7 @@ describe("HhMmPattern", () => {
   });
 
   it("rejects out of range and malformed times", () => {
-    for (const t of ["24:00", "25:00", "09:60", "99:99", "9:00", "09:0"]) {
+    for (const t of ["24:00", "25:00", "09:60", "99:99", "9:00", "09:0", "09:00 ", " 09:00"]) {
       expect(HhMmPattern.test(t)).toBe(false);
     }
   });
