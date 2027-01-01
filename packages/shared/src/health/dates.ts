@@ -55,12 +55,26 @@ export function atLocalTime(date: string, time: string): Date {
   return d;
 }
 
-/** India is UTC+5:30 all year (no daylight saving). */
-const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+/** India is UTC+5:30 all year (no daylight saving), so every India-time helper below shares this one offset. */
+export const IST_OFFSET_MINUTES = 330;
+const IST_OFFSET_MS = IST_OFFSET_MINUTES * 60 * 1000;
 
 /** The India calendar day (`YYYY-MM-DD`) of a stored timestamp. */
 export function istDayOf(timestamp: string): string {
   return new Date(new Date(timestamp).getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** The moment `HH:MM` on `date` (`YYYY-MM-DD`) in India. The reverse of `istTime`. Throws on a malformed time; callers with untrusted times must check `parseTimeOfDay` first. */
+export function istInstant(date: string, time: string): Date {
+  const parsed = parseTimeOfDay(time);
+  if (!parsed) throw new RangeError(`Invalid time: ${time}`);
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, parsed.hours, parsed.minutes) - IST_OFFSET_MS);
+}
+
+/** `HH:MM` in India for a moment. The reverse of `istInstant`. */
+export function istTime(d: Date): string {
+  return new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(11, 16);
 }
 
 /** The next midnight in India (Asia/Kolkata), as an ISO instant — when today's count resets. */

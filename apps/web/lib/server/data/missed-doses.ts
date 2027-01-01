@@ -1,15 +1,13 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MISSED_DOSE_GRACE_MINUTES, istDayOf, parseTimeOfDay } from "@vyana/shared";
+import { MISSED_DOSE_GRACE_MINUTES, istDayOf, istInstant, istTime, parseTimeOfDay } from "@vyana/shared";
 import { log } from "../log";
 import type { PushMessage, PushResult } from "../push";
 
 /**
  * The medicine times in the database are wall-clock times in India (no daylight saving, UTC+5:30), and the
- * server runs in UTC, so a dose due at "09:00" is 03:30 UTC. The app is for India; this is the one place that knows.
+ * server runs in UTC, so a dose due at "09:00" is 03:30 UTC. The India-time conversions live in `@vyana/shared`.
  */
-export const IST_OFFSET_MINUTES = 330;
-
 /** The caregiver alert goes out this many minutes after a dose was due (plan F11). */
 export const GRACE_MINUTES = MISSED_DOSE_GRACE_MINUTES;
 
@@ -49,19 +47,7 @@ export interface DueDose {
   due: Date;
 }
 
-/** The moment `HH:MM` on `date` (`YYYY-MM-DD`) in India. Throws on a malformed time; callers with untrusted times must check `parseTimeOfDay` first. */
-export function istInstant(date: string, time: string): Date {
-  const parsed = parseTimeOfDay(time);
-  if (!parsed) throw new RangeError(`Invalid time: ${time}`);
-  const [y, m, d] = date.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d, parsed.hours, parsed.minutes) - IST_OFFSET_MINUTES * MINUTE);
-}
-
-/** `HH:MM` in India for a moment. */
-export function istTime(d: Date): string {
-  return new Date(d.getTime() + IST_OFFSET_MINUTES * MINUTE).toISOString().slice(11, 16);
-}
-
+export { istInstant, istTime };
 /**
  * Every dose that was due more than `GRACE_MINUTES` ago but not more than `GRACE_MINUTES + CATCH_UP_MINUTES`
  * ago, from the medicines' times and date range. As-needed medicines (no times) never come due.
