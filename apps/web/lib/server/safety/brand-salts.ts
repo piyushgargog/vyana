@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Brand → salt for the interaction check (ADR-046): common Indian brands, each checked against its product page.
  * Pure data + lookup, no I/O.
@@ -78,6 +80,7 @@ export const KNOWN_SALTS: ReadonlySet<string> = new Set([
 /** Words on a prescription line that are not part of the name: strengths, forms and release types. */
 const FORM_WORDS = new Set(["tablet", "tablets", "tab", "tabs", "capsule", "capsules", "cap", "caps", "syrup", "syp", "injection", "inj", "drops", "suspension", "cream", "gel", "sr", "er", "cr", "od", "ds", "duo", "forte", "plus", "advance"]);
 const isStrength = (w: string) => /\d/.test(w) || /^(?:mg|mcg|g|ml|iu|%)$/.test(w);
+
 
 export interface SaltMatch {
   salts: string[];

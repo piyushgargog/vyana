@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Layer 1 of the interaction check (PLAN §2A, ADR-033): a small curated table of well-known interactions,
  * matched in code before any web search or model. Pure data + lookup, no I/O.
@@ -190,6 +192,8 @@ export function normalizeSalt(name: string): string {
 
 /** Splits "Sulfamethoxazole + Trimethoprim" or "co-trimoxazole" into its salts, normalized. */
 export function expandSalts(name: string): string[] {
+  // The base chain only: `normalizeSalt` would also map aliases, which must
+  // not happen before the `COMBINATIONS` lookup below.
   const n = normalizeText(name);
   if (COMBINATIONS[n]) return COMBINATIONS[n];
   // Replace separators first, then split: no backtracking-prone regex on user input.

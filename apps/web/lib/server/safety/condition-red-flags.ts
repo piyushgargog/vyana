@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Curated red flags per condition (PLAN §2A, ADR-044): the warning signs a care plan always shows for a condition,
  * whatever the fetched pages say. Pure data + lookup, no I/O.
@@ -177,6 +179,7 @@ export const CONDITION_RED_FLAGS: readonly ConditionRedFlags[] = [
     ],
   },
 ];
+
 
 /** True when every word of `phrase` appears, in order and next to each other, among `name`'s words. */
 function hasPhrase(nameWords: string[], phrase: string): boolean {
