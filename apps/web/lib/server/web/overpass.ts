@@ -5,7 +5,7 @@ import { TTL, cached } from "../cache";
 import { reverseGeocode } from "../geo";
 import { log } from "../log";
 import { isWebMock } from "../mock";
-import { readTextCapped } from "./fetch-page";
+import { fetchOutbound, readJsonCapped } from "./fetch-outbound";
 
 /**
  * Hospitals near a point (SPEC §5, ADR-072): one request to the public OpenStreetMap Overpass service (about a second),
@@ -15,7 +15,6 @@ import { readTextCapped } from "./fetch-page";
  */
 
 const ENDPOINT = "https://overpass-api.de/api/interpreter";
-const USER_AGENT = "Vyana/1.2 (+https://vyanahealth.app; patient health app; nearby hospitals)";
 const TIMEOUT_MS = 12_000;
 // The query caps its answer at 60 elements, so a real answer is far smaller; anything past this is not an answer we use.
 const MAX_BYTES = 1_000_000;
@@ -92,22 +91,23 @@ async function fromOverpass(lat: number, lng: number): Promise<Hospital[]> {
   try {
     const at = `${lat.toFixed(4)},${lng.toFixed(4)}`;
     const query = `[out:json][timeout:20];(node["amenity"="hospital"](around:${RADIUS_M},${at});way["amenity"="hospital"](around:${RADIUS_M},${at}););out center tags 60;`;
-    const res = await fetch(ENDPOINT, {
+    const res = await fetchOutbound(ENDPOINT, {
       method: "POST",
-      headers: { "User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `data=${encodeURIComponent(query)}`,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      timeoutMs: TIMEOUT_MS,
+      userAgentDetail: "nearby hospitals",
     });
     if (!res.ok) {
       log({ event: "overpass_not_ok", status: res.status });
       return [];
     }
-    const text = await readTextCapped(res, MAX_BYTES);
-    if (text === null) {
+    const json = await readJsonCapped<unknown>(res, MAX_BYTES);
+    if (json === null) {
       log({ event: "overpass_too_large" });
       return [];
     }
-    return parseOverpass(JSON.parse(text) as unknown, { lat, lng });
+    return parseOverpass(json, { lat, lng });
   } catch (err) {
     log({ event: "overpass_failed", error: err instanceof Error ? err.name : "Error" });
     return [];
