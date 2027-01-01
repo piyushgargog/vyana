@@ -23,6 +23,8 @@ export const db = {
   storage: new Map<string, Blob>(),
   /** Tables whose next insert fails (to test rollbacks). */
   failInsert: new Set<string>(),
+  /** Tables whose next delete fails (to test rollback failures). */
+  failDelete: new Set<string>(),
   /** Tables whose next update fails with a unique violation (23505), as the database guard of migration 0022 answers. */
   failUpdate: new Set<string>(),
   /** What is_doctor_of answers: "doctorId:patientId" pairs. */
@@ -41,6 +43,7 @@ export function resetDb() {
   db.inserts.length = 0;
   db.storage.clear();
   db.failInsert.clear();
+  db.failDelete.clear();
   db.failUpdate.clear();
   db.doctorOf.clear();
 }
@@ -55,6 +58,8 @@ function query(name: string) {
   let pendingUpdate: Row | null = null;
   let pendingDelete = false;
   let limitN = Infinity;
+  let rangeFrom = 0;
+  let rangeTo = Infinity;
   const notNull: string[] = [];
   const matching = () => table(name).filter((r) => filters.every(([c, v]) => r[c] === v) && notNull.every((c) => r[c] != null));
 
@@ -66,6 +71,8 @@ function query(name: string) {
     gt: (_col: string, value: string) => ((gtExpires = value), chain),
     order: () => chain,
     limit: (n: number) => ((limitN = n), chain),
+    // inclusive bounds, like the real client: range(0, 999) is the first 1000 rows
+    range: (from: number, to: number) => ((rangeFrom = from), (rangeTo = to), chain),
     maybeSingle: async () => {
       if (name === "web_cache") {
         const key = filters.find(([c]) => c === "key")?.[1] as string;
@@ -113,11 +120,15 @@ function query(name: string) {
         return resolve({ data: null, error: null });
       }
       if (pendingDelete) {
+        if (db.failDelete.has(name)) {
+          db.failDelete.delete(name);
+          return resolve({ data: null, error: new Error(`delete from ${name} failed`) } as unknown as { data: Row[] | null; error: null });
+        }
         const gone = new Set(matching());
         rows[name] = table(name).filter((r) => !gone.has(r));
         return resolve({ data: null, error: null });
       }
-      return resolve({ data: matching().slice(0, limitN), error: null });
+      return resolve({ data: matching().slice(rangeFrom, Math.min(rangeTo + 1, rangeFrom + limitN)), error: null });
     },
   };
   return chain;
@@ -136,6 +147,10 @@ export const fakeSupabaseModule = {
     from: query,
     storage: {
       from: (bucket: string) => ({
+        info: async (path: string) => {
+          const blob = db.storage.get(`${bucket}/${path}`);
+          return blob ? { data: { size: blob.size }, error: null } : { data: null, error: new Error("Object not found") };
+        },
         download: async (path: string) => {
           const blob = db.storage.get(`${bucket}/${path}`);
           return blob ? { data: blob, error: null } : { data: null, error: new Error("Object not found") };
