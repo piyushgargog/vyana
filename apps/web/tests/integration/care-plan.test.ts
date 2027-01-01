@@ -19,7 +19,7 @@ const post = (body: unknown, token = VALID_TOKEN) =>
   );
 
 beforeEach(() => {
-  vi.stubEnv("WEB_MOCK", "1");
+  vi.stubEnv("TINYFISH_MOCK", "1");
   vi.stubEnv("LLM_MOCK", "1");
   resetDb();
   db.rows.conditions = [{ id: CONDITION_ID, patient_id: USER_ID, name: "Type 2 Diabetes", source: "patient" }];
@@ -52,7 +52,7 @@ describe("POST /api/care-plan", () => {
 
     const saved = db.rows.care_plans[0];
     expect(saved).toMatchObject({ id: body.care_plan_id, patient_id: USER_ID, condition_id: CONDITION_ID, status: "patient_generated", language: "en" });
-    expect(db.rows.ai_runs[0]).toMatchObject({ feature: "care_plan", status: "needs_review", prompt_version: "care-plan@1" });
+    expect(db.rows.ai_runs[0]).toMatchObject({ feature: "care_plan", status: "needs_review", prompt_version: "care-plan@2" });
   });
 
   it("writes a draft when the patient's doctor asks, in the patient's language", async () => {
