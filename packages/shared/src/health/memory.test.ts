@@ -67,6 +67,23 @@ describe("buildMemory", () => {
     expect(boundary.labs?.map((t) => t.test_name)).toEqual(["Edge"]); // 24 months back is in, a day older is out
   });
 
+  it("orders lab tests and vital series the same way when the latest dates tie", () => {
+    const labs = [lab("Zebra", "2026-10-01", 1), lab("Alpha", "2026-10-01", 2)];
+    const labsForward = buildMemory(src({ labs }), ["labs"], TODAY).labs?.map((t) => t.test_name);
+    const labsReversed = buildMemory(src({ labs: [...labs].reverse() }), ["labs"], TODAY).labs?.map((t) => t.test_name);
+    expect(labsForward).toEqual(["Alpha", "Zebra"]);
+    expect(labsReversed).toEqual(["Alpha", "Zebra"]);
+
+    const vitals = [
+      { type: "weight", value: 70, value2: null, unit: null, measured_at: "2026-10-01T00:00:00Z" },
+      { type: "bp", value: 120, value2: 80, unit: "mmHg", measured_at: "2026-10-01T00:00:00Z" },
+    ];
+    const vitalsForward = buildMemory(src({ vitals }), ["vitals"], TODAY).vitals?.map((s) => s.type);
+    const vitalsReversed = buildMemory(src({ vitals: [...vitals].reverse() }), ["vitals"], TODAY).vitals?.map((s) => s.type);
+    expect(vitalsForward).toEqual(["bp", "weight"]);
+    expect(vitalsReversed).toEqual(["bp", "weight"]);
+  });
+
   it("reads a flag it does not know as unknown", () => {
     const memory = buildMemory(src({ labs: [lab("X", "2026-10-01", 1, { flag: "critical-ish" })] }), ["labs"], TODAY);
     expect(memory.labs?.[0].points[0].flag).toBe("unknown");
@@ -119,8 +136,8 @@ describe("buildMemory", () => {
             strength: "500 mg",
             dose: "1 tablet",
             frequency: "BD",
-            start_date: "2022-01-15", // taken since 2022…
-            created_at: "2026-10-06T10:00:00Z", // …but only added to Vyana last week
+            start_date: "2022-01-15", // taken since 2022â€¦
+            created_at: "2026-10-06T10:00:00Z", // â€¦but only added to Vyana last week
             end_date: null,
           },
           {
@@ -152,12 +169,35 @@ describe("buildMemory", () => {
     ]);
   });
 
-  it("counts adherence over exactly the last 30 days in India, with a percent of what was logged", () => {
+  it("orders two rows for the same medicine on the same day the same way, whichever arrived first", () => {
+    // Two rows for one re-prescribed medicine: same name, same start day, different strength.
+    const rows = [
+      { medicine_name: "Metformin", strength: "500 mg", dose: "1 tablet", frequency: "BD" as const, start_date: "2026-11-01", created_at: "2026-11-01T10:00:00Z", end_date: null },
+      { medicine_name: "Metformin", strength: "1000 mg", dose: "1 tablet", frequency: "BD" as const, start_date: "2026-11-01", created_at: "2026-11-01T11:00:00Z", end_date: null },
+    ];
+    const forward = buildMemory(src({ medicines: rows }), ["medicines"], TODAY).medicines;
+    const reversed = buildMemory(src({ medicines: [...rows].reverse() }), ["medicines"], TODAY).medicines;
+    expect(forward).toEqual(reversed);
+    expect(forward?.map((m) => m.strength)).toEqual(["1000 mg", "500 mg"]);
+
+    // A missing strength and an empty one are different rows, so they order differently too.
+    const nullVsEmpty = [
+      { medicine_name: "Metformin", strength: "", dose: null, frequency: "BD" as const, start_date: "2026-11-01", created_at: "2026-11-01T10:00:00Z", end_date: null },
+      { medicine_name: "Metformin", strength: null, dose: null, frequency: "BD" as const, start_date: "2026-11-01", created_at: "2026-11-01T11:00:00Z", end_date: null },
+    ];
+    const nullFirst = buildMemory(src({ medicines: nullVsEmpty }), ["medicines"], TODAY).medicines;
+    const nullLast = buildMemory(src({ medicines: [...nullVsEmpty].reverse() }), ["medicines"], TODAY).medicines;
+    expect(nullFirst).toEqual(nullLast);
+    expect(nullFirst?.map((m) => m.strength)).toEqual([null, ""]);
+  });
+
+  it("counts adherence over exactly the last 30 days in India, with a percent of what was taken or missed", () => {
     const memory = buildMemory(
       src({
         adherence: [
           { scheduled_for: "2026-10-13T03:30:00Z", status: "taken" }, // 09:00 IST today
           { scheduled_for: "2026-10-12T03:30:00Z", status: "missed" },
+          { scheduled_for: "2026-10-11T03:30:00Z", status: "skipped" }, // a choice, left out of the percent
           { scheduled_for: "2026-08-01T03:30:00Z", status: "taken" }, // outside the window
           { scheduled_for: "2026-10-13T04:30:00Z", status: "due" }, // not a logged outcome
         ],
@@ -169,7 +209,23 @@ describe("buildMemory", () => {
     expect(memory.adherence?.days[0].date).toBe("2026-09-14");
     expect(memory.adherence?.days[29]).toEqual({ date: "2026-10-13", taken: 1, missed: 0, skipped: 0 });
     expect(memory.adherence?.days[28]).toEqual({ date: "2026-10-12", taken: 0, missed: 1, skipped: 0 });
+    expect(memory.adherence?.days[27]).toEqual({ date: "2026-10-11", taken: 0, missed: 0, skipped: 1 });
     expect(memory.adherence?.percent_taken).toBe(50);
     expect(buildMemory(empty, ["adherence"], TODAY).adherence?.percent_taken).toBeNull();
+  });
+
+  it("leaves a skipped dose out of the percent, so one taken and one skipped reads 100 percent", () => {
+    const memory = buildMemory(
+      src({
+        adherence: [
+          { scheduled_for: "2026-10-13T03:30:00Z", status: "taken" },
+          { scheduled_for: "2026-10-13T04:30:00Z", status: "skipped" },
+        ],
+      }),
+      ["adherence"],
+      TODAY,
+    );
+    expect(memory.adherence?.days[29]).toEqual({ date: "2026-10-13", taken: 1, missed: 0, skipped: 1 });
+    expect(memory.adherence?.percent_taken).toBe(100);
   });
 });
