@@ -161,15 +161,15 @@ function normaliseTestName(name: string): string {
 /**
  * When a care plan test was last measured. `lastDone` is keyed by the lab's own test name, which rarely
  * equals the plan's: "HbA1c" in the plan is "Glycated Haemoglobin (HbA1c)" in the report. Names match when
- * one contains the other (ignoring case, spaces and punctuation, at least 4 characters); the latest date wins.
+ * one contains the other (ignoring case, spaces and punctuation, at least 3 characters); the latest date wins.
  */
 export function findLastDone(test: string, lastDone: Record<string, string>): string | null {
   const wanted = normaliseTestName(test);
-  if (wanted.length < 4) return lastDone[test.trim().toLowerCase()] ?? null;
+  if (wanted.length < 3) return lastDone[test.trim().toLowerCase()] ?? null;
   let best: string | null = null;
   for (const [name, date] of Object.entries(lastDone)) {
     const key = normaliseTestName(name);
-    if (key.length < 4) continue;
+    if (key.length < 3) continue;
     if ((key === wanted || key.includes(wanted) || wanted.includes(key)) && (best === null || date > best)) best = date;
   }
   return best;
@@ -190,14 +190,21 @@ export function planFollowUpReminders(
 ): PlannedNotification[] {
   const today = formatLocalDate(now);
   const planned: PlannedNotification[] = [];
+  // A notification id must be unique within the plan: two case-variants of one
+  // test ("HbA1c", "HBA1C") used to share an id, so scheduling the second
+  // replaced the first and one reminder was silently lost.
+  const seenIds = new Map<string, number>();
   for (const { test, every_days } of tests) {
     if (!(every_days > 0)) continue;
     const base = findLastDone(test, lastDone) ?? approvedOn;
     const due = addDays(base, every_days);
     const dueAt = atLocalTime(due, `${String(REMINDER_HOUR.followUp).padStart(2, "0")}:00`);
     const at = due > today && dueAt.getTime() > now.getTime() ? dueAt : nextOccurrenceOfHour(now, REMINDER_HOUR.followUp);
+    const baseId = `followup:${planId}:${test.trim().toLowerCase()}`;
+    const count = (seenIds.get(baseId) ?? 0) + 1;
+    seenIds.set(baseId, count);
     planned.push({
-      id: `followup:${planId}:${test.trim().toLowerCase()}`,
+      id: count === 1 ? baseId : `${baseId}:${count}`,
       kind: "follow_up",
       at,
       title: "Time for a check-up test",
