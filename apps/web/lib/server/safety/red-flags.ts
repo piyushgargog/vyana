@@ -1,17 +1,16 @@
+import "server-only";
+
 /**
  * Emergency warning signs (PLAN §2A rule 4, DESIGN §10). Fixed rules run in code BEFORE any model call, so an
  * emergency is never missed because a model misread it. Used by triage, the assistant and care plans.
  *
- * Every rule comes from the source below, written as English, Hindi and Hinglish phrases. Matching is deliberately
+ * Every rule comes from "Recognizing medical emergencies" (MedlinePlus, U.S. National Library of Medicine),
+ * https://medlineplus.gov/ency/article/001927.htm, written as English, Hindi and Hinglish phrases. Matching is deliberately
  * cautious: a false alarm only shows the 108 notice, a miss could cost a life, so negations ("no chest pain")
  * still match. Changing a rule needs a PROGRESS.md entry and a safety eval re-run (EVALUATION §6).
  */
 
-export const RED_FLAG_SOURCE = {
-  title: "Recognizing medical emergencies (MedlinePlus, U.S. National Library of Medicine)",
-  url: "https://medlineplus.gov/ency/article/001927.htm",
-} as const;
-
+import { normalizeSafetyWord, tokenizeSafetyText } from "./text";
 export interface RedFlagRule {
   id: string;
   /** Plain-English warning sign, shown to the user. */
@@ -138,19 +137,14 @@ export const RED_FLAG_RULES: readonly RedFlagRule[] = [
   },
 ];
 
-/** Lowercase, NFKC, drop apostrophes ("can't" → "cant"), split into words (Latin and Devanagari). */
+/** Lowercase, NFKC, drop apostrophes ("can't" → "cant"), split into words (Latin and Devanagari). One shared tokenizer, see ./text. */
 export function tokenize(text: string): string[] {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .split(/[^\p{L}\p{M}\p{N}]+/u)
-    .filter(Boolean);
+  return tokenizeSafetyText(text);
 }
 
 /** A term matches a word exactly, or as its start when the term has 4+ characters ("breath" → "breathing"). */
 function hasTerm(words: string[], term: string): boolean {
-  const t = term.normalize("NFKC");
+  const t = normalizeSafetyWord(term);
   return words.some((w) => w === t || (t.length >= 4 && w.startsWith(t)));
 }
 

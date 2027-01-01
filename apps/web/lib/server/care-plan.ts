@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
-import { Language, type CarePlan, type GenerateCarePlanReq, type GenerateCarePlanRes, type SourceLink } from "@vyana/shared";
+import { CarePlanMeal, type CarePlan, type GenerateCarePlanReq, type GenerateCarePlanRes, type Language, type SourceLink } from "@vyana/shared";
 import { runAi } from "./ai";
 import type { AuthedUser } from "./auth";
 import { forbidden, notFound, upstream } from "./errors";
+import { resolveLanguage } from "./language";
 import { log } from "./log";
 import { CARE_PLAN_PROMPT_VERSION, CARE_PLAN_SYSTEM, carePlanPrompt } from "./prompts/care-plan";
 import { checkDiagnosisLanguage, findDosePatterns } from "./safety/blocklists";
@@ -21,7 +22,7 @@ import { guidelinePages, type Page } from "./web/guideline-pages";
 
 const Bullet = z.object({ text: z.string(), quote: z.string(), source: z.number().int() });
 type Bullet = z.infer<typeof Bullet>;
-const Meal = z.enum(["breakfast", "lunch", "dinner", "snack"]);
+const Meal = CarePlanMeal;
 
 /** What the model returns: the contract's `CarePlan`, but every bullet with its quote and page number. */
 export const CarePlanLlm = z.object({
@@ -196,9 +197,10 @@ export async function generateCarePlan(authed: AuthedUser, body: GenerateCarePla
   if (asPatient && condition.patient_id !== user.id) throw notFound("This condition was not found.");
   if (asPatient && condition.source !== "patient") throw forbidden("Your doctor prepares the care plan for this condition.");
 
+  // The patient's profile row is not necessarily the caller's, so the server reads it as admin after the ownership check above.
   const admin = supabaseAdmin();
   const { data: patient } = await admin.from("profiles").select("preferred_language").eq("id", condition.patient_id).maybeSingle();
-  const language = body.language ?? Language.catch("en").parse((patient as { preferred_language?: unknown } | null)?.preferred_language);
+  const language = resolveLanguage(body.language, (patient as { preferred_language?: unknown } | null)?.preferred_language);
 
   let pages: Page[];
   try {
