@@ -142,8 +142,8 @@ const ROW_PAGE = 1000;
 
 /**
  * Runs a query for many ids, `CHUNK` ids per request (a long `in (...)` list overflows a URL), and joins the
- * rows. Each chunk is itself paged `ROW_PAGE` rows at a time â€” an id chunk can hold more rows than one
- * PostgREST response returns â€” so `query` takes the row range as well and must order stably, or pages
+ * rows. Each chunk is itself paged `ROW_PAGE` rows at a time — an id chunk can hold more rows than one
+ * PostgREST response returns — so `query` takes the row range as well and must order stably, or pages
  * could overlap or skip rows.
  */
 export async function readChunked<T>(

@@ -53,7 +53,7 @@ beforeEach(() => {
       else if (url.includes("GETDISTRICTLIST")) body = { records: [{ id: "Central Delhi", value: "1" }] };
       else if (url.includes("GETNEARBYSTOCKDETAILS")) body = { data: [stockRow] };
       else throw new Error(`unexpected fetch ${url}`);
-      return { ok: true, text: async () => JSON.stringify(body) };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     },
   );
 });

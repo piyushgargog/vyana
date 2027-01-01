@@ -304,7 +304,7 @@ describe("planDoseReminders", () => {
     expect(`${hidden.title} ${hidden.body}`).not.toMatch(/Metformin|500 mg|tablet/);
     expect(hidden.data.item_id).toBe("i-1");
     const [shown] = planDoseReminders([bd], [], at(12, 10), { horizonDays: 0, showNames: true });
-    expect(shown.body).toBe("Metformin 500 mg Â· 1 tablet Â· after food");
+    expect(shown.body).toBe("Metformin 500 mg · 1 tablet · after food");
   });
 
   it("leaves out doses already logged as taken or skipped, but not missed ones", () => {

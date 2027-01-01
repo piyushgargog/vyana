@@ -298,7 +298,7 @@ describe("token format", () => {
 describe("the share memory's vitals fetch", () => {
   it("selects the vitals source column, so device readings keep their from-device mark", () => {
     const source = readFileSync(resolve(__dirname, "../../lib/server/data/share.ts"), "utf8");
-    const columns = /from\("vitals"\)\.select\("([^"]+)"\)/.exec(source)?.[1].split(",").map((c) => c.trim()) ?? [];
+    const columns = /from\("vitals"\)\s*\.select\("([^"]+)"\)/.exec(source)?.[1].split(",").map((c) => c.trim()) ?? [];
     expect(columns).toContain("source");
   });
 });

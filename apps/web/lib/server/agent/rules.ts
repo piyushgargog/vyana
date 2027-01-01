@@ -102,8 +102,8 @@ export function missedDosePatternRule(input: MissedDosePatternInput): ProposalDr
   const weekStart = addDays(today, -6);
   const missed = logs.filter((log) => {
     // scheduled_for is a UTC timestamp; the window is India calendar days, so
-    // convert first â€” slicing the UTC date drops a dose taken just after
-    // midnight IST (00:00â€“05:29 IST is still the previous UTC day).
+    // convert first — slicing the UTC date drops a dose taken just after
+    // midnight IST (00:00–05:29 IST is still the previous UTC day).
     const day = istDayOf(log.scheduled_for);
     return log.status === "missed" && day >= weekStart && day <= today;
   }).length;
