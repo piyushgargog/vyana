@@ -136,8 +136,8 @@ describe("buildMemory", () => {
             strength: "500 mg",
             dose: "1 tablet",
             frequency: "BD",
-            start_date: "2022-01-15", // taken since 2022â€¦
-            created_at: "2026-10-06T10:00:00Z", // â€¦but only added to Vyana last week
+            start_date: "2022-01-15", // taken since 2022…
+            created_at: "2026-10-06T10:00:00Z", // …but only added to Vyana last week
             end_date: null,
           },
           {
