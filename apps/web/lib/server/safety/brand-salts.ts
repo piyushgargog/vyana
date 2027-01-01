@@ -12,8 +12,8 @@ import "server-only";
  * Changing the list needs a PROGRESS.md entry and a team review (EVALUATION §6 "Interactions table").
  */
 
-import { normalizeName } from "@vyana/shared";
 import { INTERACTION_TABLE, SALT_ALIASES, expandSalts, normalizeSalt } from "./interactions-table";
+import { tokenizeSafetyText } from "./text";
 
 export interface BrandSalts {
   brand: string;
@@ -81,16 +81,6 @@ export const KNOWN_SALTS: ReadonlySet<string> = new Set([
 const FORM_WORDS = new Set(["tablet", "tablets", "tab", "tabs", "capsule", "capsules", "cap", "caps", "syrup", "syp", "injection", "inj", "drops", "suspension", "cream", "gel", "sr", "er", "cr", "od", "ds", "duo", "forte", "plus", "advance"]);
 const isStrength = (w: string) => /\d/.test(w) || /^(?:mg|mcg|g|ml|iu|%)$/.test(w);
 
-function words(s: string): string[] {
-  // `normalizeName` only collapses whitespace and trims, both of which the
-  // split below would do anyway, so the word list is unchanged. This keeps
-  // its own punctuation rule: unlike the red-flags splitter, hyphens and
-  // similar characters stay inside a word here.
-  return normalizeName(s)
-    .replace(/[()[\],+/]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-}
 
 export interface SaltMatch {
   salts: string[];
@@ -108,7 +98,7 @@ export function saltsFor(name: string): SaltMatch | null {
     if (salts.length) return { salts, via: "bracket" };
   }
 
-  const w = words(name).filter((x) => !isStrength(x));
+  const w = tokenizeSafetyText(name).filter((x) => !isStrength(x));
   let best: BrandSalts | null = null;
   for (const b of BRAND_SALTS) {
     const m = b.match.split(" ");
