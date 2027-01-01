@@ -37,4 +37,4 @@ export const POST = withRoute("doctors/verify", async (req, ctx) => {
     res = await submitDoctorRegistration(authed, DoctorVerifyReq.parse(body));
   }
   return jsonRes(DoctorVerifyRes, res);
-}, { rateLimit: rateLimitOf("lookup") });
+}, { rateLimit: rateLimitOf("verify") });

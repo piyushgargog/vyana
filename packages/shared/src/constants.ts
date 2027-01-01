@@ -72,6 +72,8 @@ export const RATE_LIMITS = {
   agent: { windowSeconds: 60 * 60, max: 10 },
   /** Reading a public source for the user (blood bank stock): cached, cheap, but polite to the source. */
   lookup: { windowSeconds: 10 * 60, max: 20 },
+  /** Doctor registration and admin checks: a doctor's own flow, kept apart from blood search (issue #787). */
+  verify: { windowSeconds: 10 * 60, max: 20 },
   /** Nearby emergency hospitals. SOS itself is never limited. */
   public: { windowSeconds: 10 * 60, max: 30 },
   /** Downloading your own data: the heaviest read in the app, so a low envelope — a real download is one or two calls. */
@@ -94,7 +96,7 @@ export const RATE_LIMITED_ROUTES: Record<string, RateLimitBucket> = {
   "prescriptions/basket": "agent",
   "labs/compare": "agent",
   "blood/search": "lookup",
-  "doctors/verify": "lookup",
+  "doctors/verify": "verify",
   "hospitals/info": "agent",
   "schemes/pmjay-hospitals": "agent",
   "emergency/nearby": "public",
