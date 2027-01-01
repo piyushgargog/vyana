@@ -127,6 +127,16 @@ select public.unschedule_care_agent();
 
 Check it ran: `select * from cron.job_run_details order by start_time desc limit 5;`
 
+## Switching the weekly summaries on
+
+Migration 0026 prepares the nightly job but does not start it. When a screen reads weekly summaries (the family card, the results page), run in the SQL editor:
+
+```sql
+select public.schedule_weekly_summaries();
+```
+
+That creates the job `weekly-summaries-nightly` (20:30 UTC, 02:00 IST), which recomputes the current and previous weeks in `weekly_summaries`. To stop it: `select public.unschedule_weekly_summaries();`
+
 ## Switching review-request expiry on
 
 Migration 0028 prepares the nightly expiry of doctor review requests (issue #498) but does not start it. When the review flow goes live, run in the SQL editor:
