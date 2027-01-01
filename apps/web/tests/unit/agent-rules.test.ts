@@ -90,6 +90,12 @@ describe("labRecheckRule", () => {
     expect(labRecheckRule({ ...base, lastMeasuredOn: null })).toBeNull();
   });
 
+  it("returns null when the last date is malformed, instead of planning on a rolled over date", () => {
+    expect(labRecheckRule({ ...base, lastMeasuredOn: "2026-13-40" })).toBeNull();
+    expect(labRecheckRule({ ...base, lastMeasuredOn: "2026-02-30" })).toBeNull();
+    expect(labRecheckRule({ ...base, lastMeasuredOn: "ab-cd-ef" })).toBeNull();
+  });
+
   it("uses 'unknown' when there is no report id", () => {
     expect(labRecheckRule({ ...base, reportId: null })?.evidence[0].id).toBe("unknown");
   });
@@ -107,8 +113,17 @@ describe("labRecheckRule", () => {
     const b = labRecheckRule(base);
     const c = labRecheckRule({ ...base, lastMeasuredOn: "2026-06-01" });
     expect(a?.dedupe_key).toBe(b?.dedupe_key);
-    expect(a?.dedupe_key).toBe("lab:zedlab panel:2026-10-22");
+    expect(a?.dedupe_key).toBe("lab:zedlabpanel:2026-10-22");
     expect(c?.dedupe_key).not.toBe(a?.dedupe_key);
+  });
+
+  it("dedupe key is the same for two spellings of one test name", () => {
+    const a = labRecheckRule({ ...base, followUp: { test: "HbA1c", every_days: 90 } });
+    const b = labRecheckRule({ ...base, followUp: { test: "HbA1c (Glycated Haemoglobin)", every_days: 90 } });
+    const c = labRecheckRule({ ...base, followUp: { test: "Hb A1c", every_days: 90 } });
+    expect(a?.dedupe_key).toBe("lab:hba1c:2026-10-22");
+    expect(b?.dedupe_key).toBe(a?.dedupe_key);
+    expect(c?.dedupe_key).toBe(a?.dedupe_key);
   });
 
   it("title and reason never use banned words", () => {
@@ -127,9 +142,30 @@ describe("missedDosePatternRule", () => {
     expect(d?.kind).toBe("missed_dose_pattern");
     expect(d?.title).toBe("A few doses of Quorivex were missed this week");
     expect(d?.reason).toBe("3 doses were marked missed in the last 7 days.");
-    expect(d?.dedupe_key).toBe("missed:item-9:2026-10-16");
+    expect(d?.dedupe_key).toBe("missed:item-9");
     expect(d?.expires_in_days).toBe(3);
     expect(d?.payload).toEqual({ item_id: "item-9", missed: 3, suggest: "tell_doctor" });
+  });
+
+  it("counts a dose due at 01:00 IST in the IST day it belongs to", () => {
+    // 2026-10-15T19:30:00Z is 01:00 IST on 2026-10-16, the first day of the window.
+    const logs = [
+      { scheduled_for: "2026-10-15T19:30:00Z", status: "missed" as const },
+      log("2026-10-19"),
+      log("2026-10-22"),
+    ];
+    const d = missedDosePatternRule({ ...base, logs });
+    expect(d?.payload).toEqual({ item_id: "item-9", missed: 3, suggest: "tell_doctor" });
+  });
+
+  it("ignores a dose due after midnight IST on the day after today", () => {
+    // 2026-10-22T19:00:00Z is 00:30 IST on 2026-10-23, past today.
+    const logs = [
+      log("2026-10-20"),
+      log("2026-10-21"),
+      { scheduled_for: "2026-10-22T19:00:00Z", status: "missed" as const },
+    ];
+    expect(missedDosePatternRule({ ...base, logs })).toBeNull();
   });
 
   it("returns null with exactly 2 missed", () => {
@@ -146,18 +182,45 @@ describe("missedDosePatternRule", () => {
     expect(d?.payload).toEqual({ item_id: "item-9", missed: 4, suggest: "tell_caregiver" });
   });
 
-  it("dedupe key is the same on one day and differs in another week", () => {
-    const logs = [log("2026-10-20"), log("2026-10-21"), log("2026-10-22")];
-    const a = missedDosePatternRule({ ...base, logs });
-    const b = missedDosePatternRule({ ...base, logs });
-    const c = missedDosePatternRule({ ...base, today: "2026-10-29", logs: [log("2026-10-27"), log("2026-10-28"), log("2026-10-29")] });
-    expect(a?.dedupe_key).toBe(b?.dedupe_key);
-    expect(c?.dedupe_key).not.toBe(a?.dedupe_key);
+  it("dedupe key is the same on consecutive days for the same item, and differs for another item", () => {
+    const a = missedDosePatternRule({ ...base, logs: [log("2026-10-20"), log("2026-10-21"), log("2026-10-22")] });
+    // Next day, same pattern, window slid one day: still the same key, so the loop
+    // does not mint a second card while the first is still pending.
+    const b = missedDosePatternRule({ ...base, today: "2026-10-23", logs: [log("2026-10-21"), log("2026-10-22"), log("2026-10-23")] });
+    const c = missedDosePatternRule({ ...base, itemId: "item-10", logs: [log("2026-10-20"), log("2026-10-21"), log("2026-10-22")] });
+    expect(a?.dedupe_key).toBe("missed:item-9");
+    expect(b?.dedupe_key).toBe(a?.dedupe_key);
+    expect(c?.dedupe_key).toBe("missed:item-10");
   });
 
   it("title and reason never use banned words", () => {
     const d = missedDosePatternRule({ ...base, logs: [log("2026-10-20"), log("2026-10-21"), log("2026-10-22")] });
     expect(d?.title).not.toMatch(BANNED);
     expect(d?.reason).not.toMatch(BANNED);
+  });
+
+  it("counts a dose by its India calendar day, not its UTC date", () => {
+    // 2026-10-15T19:00Z is 2026-10-16 00:30 IST: inside the window starting
+    // 2026-10-16, although slicing the UTC date would put it outside.
+    const d = missedDosePatternRule({
+      ...base,
+      logs: [
+        { scheduled_for: "2026-10-15T19:00:00Z", status: "missed" },
+        log("2026-10-20"),
+        log("2026-10-22"),
+      ],
+    });
+    expect(d?.payload).toEqual({ item_id: "item-9", missed: 3, suggest: "tell_doctor" });
+  });
+
+  it("ignores a dose whose India day falls after today", () => {
+    // 2026-10-22T20:00Z is 2026-10-23 01:30 IST: after today 2026-10-22,
+    // although slicing the UTC date would count it.
+    expect(
+      missedDosePatternRule({
+        ...base,
+        logs: [log("2026-10-20"), log("2026-10-21"), { scheduled_for: "2026-10-22T20:00:00Z", status: "missed" }],
+      }),
+    ).toBeNull();
   });
 });

@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Layer 1 of the interaction check (PLAN §2A, ADR-033): a small curated table of well-known interactions,
  * matched in code before any web search or model. Pure data + lookup, no I/O.
@@ -10,6 +12,8 @@
  * - `effect` restates the sources in plain words and adds nothing they don't say.
  * Changing the table needs a PROGRESS.md entry and a team review (EVALUATION §6 "Interactions table").
  */
+
+import { normalizeText } from "./text";
 
 export interface TableSource {
   title: string;
@@ -182,13 +186,15 @@ export const MAJOR_WORDING = ["avoid", "contraindicated", "not usually prescribe
 
 /** Lowercase, trim, collapse spaces, map aliases to the main salt name. */
 export function normalizeSalt(name: string): string {
-  const s = name.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+  const s = normalizeText(name);
   return SALT_ALIASES[s] ?? s;
 }
 
 /** Splits "Sulfamethoxazole + Trimethoprim" or "co-trimoxazole" into its salts, normalized. */
 export function expandSalts(name: string): string[] {
-  const n = name.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+  // The base chain only: `normalizeSalt` would also map aliases, which must
+  // not happen before the `COMBINATIONS` lookup below.
+  const n = normalizeText(name);
   if (COMBINATIONS[n]) return COMBINATIONS[n];
   // Replace separators first, then split: no backtracking-prone regex on user input.
   return n

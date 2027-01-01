@@ -1,8 +1,10 @@
 import "server-only";
 import { TTL, cached, normalizeKeyPart } from "../cache";
 import { log } from "../log";
-import { isOnDomain, isWebMock } from "./domains";
-import { decodeEntities, readTextCapped } from "./fetch-page";
+import { isWebMock } from "../mock";
+import { isOnDomain } from "./domains";
+import { fetchOutbound } from "./fetch-outbound";
+import { decodeEntities, readTextCapped, stripTags } from "./fetch-page";
 
 /**
  * Health topic search of MedlinePlus (US National Library of Medicine), a free public web service (ADR-072). It replaces the
@@ -17,19 +19,8 @@ export interface TopicResult {
 }
 
 const ENDPOINT = "https://wsearch.nlm.nih.gov/ws/query";
-const USER_AGENT = "Vyana/1.2 (+https://vyanahealth.app; patient health app; topic search)";
 const MAX_BYTES = 1_500_000;
-
-const stripTags = (s: string): string => {
-  let out = "";
-  let inTag = false;
-  for (const ch of s) {
-    if (ch === "<") inTag = true;
-    else if (ch === ">") inTag = false;
-    else if (!inTag) out += ch;
-  }
-  return out;
-};
+const TIMEOUT_MS = 10_000;
 
 /** The content of `<content name="...">...</content>` inside one document block, as plain text. */
 function contentOf(block: string, name: string): string {
@@ -73,9 +64,10 @@ export async function searchHealthTopics(query: string, limit = 5): Promise<Topi
   }
   try {
     const hit = await cached<TopicResult[]>(`mlp:topics:${normalizeKeyPart(term)}:${limit}`, "mlp_search", TTL.day, async () => {
-      const res = await fetch(`${ENDPOINT}?db=healthTopics&retmax=${limit}&term=${encodeURIComponent(term)}`, {
-        headers: { "User-Agent": USER_AGENT, Accept: "application/xml,text/xml" },
-        signal: AbortSignal.timeout(10_000),
+      const res = await fetchOutbound(`${ENDPOINT}?db=healthTopics&retmax=${limit}&term=${encodeURIComponent(term)}`, {
+        headers: { Accept: "application/xml,text/xml" },
+        timeoutMs: TIMEOUT_MS,
+        userAgentDetail: "topic search",
       });
       if (!res.ok) return null;
       const xml = await readTextCapped(res, MAX_BYTES);

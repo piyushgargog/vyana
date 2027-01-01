@@ -1,10 +1,11 @@
 import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { EmergencyNearbyRes, Hospital } from "@vyana/shared";
 import { TTL, cached } from "../cache";
 import { reverseGeocode } from "../geo";
 import { log } from "../log";
-import { supabaseAdmin } from "../supabase-admin";
-import { isWebMock } from "./domains";
+import { isWebMock } from "../mock";
+import { fetchOutbound, readJsonCapped } from "./fetch-outbound";
 
 /**
  * Hospitals near a point (SPEC §5, ADR-072): one request to the public OpenStreetMap Overpass service (about a second),
@@ -14,8 +15,9 @@ import { isWebMock } from "./domains";
  */
 
 const ENDPOINT = "https://overpass-api.de/api/interpreter";
-const USER_AGENT = "Vyana/1.2 (+https://vyanahealth.app; patient health app; nearby hospitals)";
 const TIMEOUT_MS = 12_000;
+// The query caps its answer at 60 elements, so a real answer is far smaller; anything past this is not an answer we use.
+const MAX_BYTES = 1_000_000;
 const RADIUS_M = 5000;
 const KEEP = 8;
 const FALLBACK_KM = 60;
@@ -89,26 +91,32 @@ async function fromOverpass(lat: number, lng: number): Promise<Hospital[]> {
   try {
     const at = `${lat.toFixed(4)},${lng.toFixed(4)}`;
     const query = `[out:json][timeout:20];(node["amenity"="hospital"](around:${RADIUS_M},${at});way["amenity"="hospital"](around:${RADIUS_M},${at}););out center tags 60;`;
-    const res = await fetch(ENDPOINT, {
+    const res = await fetchOutbound(ENDPOINT, {
       method: "POST",
-      headers: { "User-Agent": USER_AGENT, "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: `data=${encodeURIComponent(query)}`,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      timeoutMs: TIMEOUT_MS,
+      userAgentDetail: "nearby hospitals",
     });
     if (!res.ok) {
       log({ event: "overpass_not_ok", status: res.status });
       return [];
     }
-    return parseOverpass(await res.json(), { lat, lng });
+    const json = await readJsonCapped<unknown>(res, MAX_BYTES);
+    if (json === null) {
+      log({ event: "overpass_too_large" });
+      return [];
+    }
+    return parseOverpass(json, { lat, lng });
   } catch (err) {
     log({ event: "overpass_failed", error: err instanceof Error ? err.name : "Error" });
     return [];
   }
 }
 
-/** The seeded hospitals table, nearest first, within 60 km. */
-async function fromTable(lat: number, lng: number): Promise<Hospital[]> {
-  const { data, error } = await supabaseAdmin().from("hospitals").select("name, address, phone, lat, lng").not("lat", "is", null).not("lng", "is", null);
+/** The seeded hospitals table, nearest first, within 60 km. Any signed-in user may read it. */
+async function fromTable(lat: number, lng: number, sb: SupabaseClient): Promise<Hospital[]> {
+  const { data, error } = await sb.from("hospitals").select("name, address, phone, lat, lng").not("lat", "is", null).not("lng", "is", null);
   if (error || !data) return [];
   const rows = data as { name: string; address: string | null; phone: string | null; lat: number; lng: number }[];
   return rows
@@ -138,7 +146,7 @@ const MOCK_HOSPITAL: Hospital = {
 };
 
 /** Never throws: any failure is an empty list, and an empty answer is not cached. */
-export async function findNearbyHospitals(lat: number, lng: number): Promise<EmergencyNearbyRes> {
+export async function findNearbyHospitals(lat: number, lng: number, sb: SupabaseClient): Promise<EmergencyNearbyRes> {
   try {
     const hit = await cached<{ area: string | null; hospitals: Hospital[] }>(`nearby:v2:${lat.toFixed(2)}:${lng.toFixed(2)}`, "nearby", TTL.day, async () => {
       const area = await reverseGeocode(lat, lng);
@@ -146,7 +154,7 @@ export async function findNearbyHospitals(lat: number, lng: number): Promise<Eme
       if (isWebMock()) hospitals = [MOCK_HOSPITAL];
       else {
         hospitals = await fromOverpass(lat, lng);
-        if (hospitals.length === 0) hospitals = await fromTable(lat, lng);
+        if (hospitals.length === 0) hospitals = await fromTable(lat, lng, sb);
       }
       return hospitals.length > 0 ? { area, hospitals } : null;
     });
