@@ -1,7 +1,7 @@
 import { CareAgentLoopRes } from "@vyana/shared";
 import { runCareAgentLoop } from "@/lib/server/agent/loop";
-import { requireCronSecret } from "@/lib/server/data/cron-auth";
-import { withRoute, jsonRes } from "@/lib/server/errors";
+import { requireCronSecret } from "@/lib/server/auth";
+import { jsonRes, withRoute } from "@/lib/server/errors";
 import { supabaseAdmin } from "@/lib/server/supabase-admin";
 
 // Called by the scheduler Piyush runs on the server (see RUNBOOK.md), not by a user.

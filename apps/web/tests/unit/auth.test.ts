@@ -2,8 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { bearerToken } from "@/lib/server/auth";
-import { RECENT_LOGIN_MINUTES, requireRecentLogin } from "@/lib/server/data/account";
+import { RECENT_LOGIN_MINUTES, bearerToken, requireRecentLogin } from "@/lib/server/auth";
 
 /** A token whose claims carry the given sign-in time, in seconds since 1970. */
 const tokenWithSignIn = (secondsAgo: number) => {

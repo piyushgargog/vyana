@@ -1,5 +1,5 @@
 import { MissedDoseCheckRes } from "@vyana/shared";
-import { requireCronSecret } from "@/lib/server/data/cron-auth";
+import { requireCronSecret } from "@/lib/server/auth";
 import { runLateDoseCheck } from "@/lib/server/data/late-doses";
 import { runMissedDoseCheck } from "@/lib/server/data/missed-doses";
 import { jsonRes, withRoute } from "@/lib/server/errors";
