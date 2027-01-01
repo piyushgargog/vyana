@@ -1,16 +1,17 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { DEFAULT_TIMES, PrescriptionItem, isoDate, type PrescriptionExtractRes } from "@vyana/shared";
+import { DEFAULT_TIMES, PrescriptionItem, addDays, isoDate, istDayOf, type PrescriptionExtractRes } from "@vyana/shared";
 import { runAi } from "./ai";
 import { checkUploadPath, downloadUpload, readDocumentText } from "./documents";
+import { log } from "./log";
 import { RX_EXTRACT_PROMPT_VERSION, RX_EXTRACT_SYSTEM, rxExtractPrompt } from "./prompts/documents";
 import { redact, restore } from "./safety/redact";
 import { evidenceFound, field, hasNumber } from "./safety/verbatim";
 
 /**
- * Prescription scan (SPEC §3, §2A, ADR-041): document text → redaction → extraction where every field quotes the
- * text → checks in code → saved for the patient to review before any reminder is set.
+ * Prescription scan (SPEC Â§3, Â§2A, ADR-041): document text â†’ redaction â†’ extraction where every field quotes the
+ * text â†’ checks in code â†’ saved for the patient to review before any reminder is set.
  */
 
 // The form / frequency / with-food lists live in the PrescriptionItem contract; the model is held to the same lists.
@@ -42,25 +43,45 @@ type Field<T> = { value: T | null; evidence: string | null };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-const todayIst = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-
-function addDays(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 type Frequency = PrescriptionItem["frequency"];
 
 /**
- * How often a medicine is taken, read from the words the prescription uses (ADR-058, PLAN §2A rule 4): the model only
- * quotes them, the code says what they mean. `1-0-1` is twice a day. Returns null when the words don't say.
+ * Words that state a schedule no contract frequency can express: a weekly or monthly cadence, an alternate-day
+ * cadence, or a weekday-only cadence. A duration phrase ("BD for a week") is not one: a cadence match that sits
+ * inside a "for â€¦ weeks/months/days" phrase does not count, so only the cadence itself is judged. Used by
+ * frequencyOf and verifyRx so both agree on what is unexpressible. Nothing here sanitizes input â€” the text is
+ * only read, never rewritten â€” so no replace-based stripping is involved.
+ */
+export function hasUnexpressibleSchedule(evidence: string | null): boolean {
+  if (!evidence) return false;
+  const e = evidence.toLowerCase();
+  const durations = [...e.matchAll(/\bfor\s+(?:a|one|two|\d+)\s+(?:weeks?|months?|days?)\b/g)];
+  const cadences = [
+    ...e.matchAll(
+      /(?<![a-z])(?:weekly|fortnightly|monthly|a week|per week|every week|a month|per month|every month|alternate days?|every other day|every (?:\d+|one|two|three|four|five|six|seven) days?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?|sundays?)(?![a-z])/g,
+    ),
+  ];
+  return cadences.some((m) => {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    return !durations.some((d) => {
+      const ds = d.index ?? 0;
+      return start >= ds && end <= ds + d[0].length;
+    });
+  });
+}
+
+/**
+ * How often a medicine is taken, read from the words the prescription uses (ADR-058, PLAN Â§2A rule 4): the model only
+ * quotes them, the code says what they mean. `1-0-1` is twice a day. Returns null when the words don't say, and
+ * also when they say a schedule the contract cannot express ("twice a week" is not BD) â€” verifyRx then flags it.
  */
 export function frequencyOf(evidence: string | null): Frequency | null {
   if (!evidence) return null;
+  if (hasUnexpressibleSchedule(evidence)) return null;
   const e = evidence.toLowerCase();
   // Morning-noon-night style: three or four 0/1 doses, separated by - / x or spaces. Count the ones.
-  const pattern = e.match(/(?<![\d.])([01])\s*[-–—/x×]\s*([01])\s*[-–—/x×]\s*([01])(?:\s*[-–—/x×]\s*([01]))?(?![\d.])/);
+  const pattern = e.match(/(?<![\d.])([01])\s*[-â€“â€”/xÃ—]\s*([01])\s*[-â€“â€”/xÃ—]\s*([01])(?:\s*[-â€“â€”/xÃ—]\s*([01]))?(?![\d.])/);
   if (pattern) {
     const taken = pattern.slice(1).reduce((n, d) => n + (d === "1" ? 1 : 0), 0);
     return ({ 1: "OD", 2: "BD", 3: "TDS", 4: "QID" } as Record<number, Frequency>)[taken] ?? null;
@@ -91,10 +112,15 @@ export interface VerifiedItem extends Omit<PrescriptionItem, "id"> {
 export function verifyRx(out: RxLlm, text: string, map: Record<string, string>, today: string) {
   const warnings: string[] = [];
   const back = (s: string | null) => (s === null ? null : restore(s, map).trim());
-  const issuedRaw = proven(text, out.issued_on);
-  const issued_on = issuedRaw && isoDate.safeParse(issuedRaw).success ? issuedRaw : today;
-  const items: VerifiedItem[] = [];
   let anyReview = false;
+  const issuedRaw = proven(text, out.issued_on);
+  const issuedDate = issuedRaw && isoDate.safeParse(issuedRaw).success ? issuedRaw : null;
+  const issued_on = issuedDate ?? today;
+  if (!issuedDate) {
+    warnings.push("Couldn't read the prescription date, so today is used for now. Please check the date.");
+    anyReview = true;
+  }
+  const items: VerifiedItem[] = [];
 
   out.items.forEach((it, i) => {
     const name = back(proven(text, it.medicine_name));
@@ -108,7 +134,12 @@ export function verifyRx(out: RxLlm, text: string, map: Record<string, string>, 
     const modelFrequency = proven(text, it.frequency);
     // The code, not the model, says what the written schedule means (ADR-058): a disagreement is corrected and flagged.
     const written = modelFrequency ? frequencyOf(it.frequency.evidence) : null;
-    const frequency = written ?? modelFrequency;
+    // A schedule the words state but the contract cannot express ("twice a week", "every other day") must not
+    // silently keep the model's daily value: it becomes "custom" and is flagged below, so the patient reviews it
+    // before any reminder is set. Words that say nothing about a schedule ("after food") still keep the model.
+    const unexpressible =
+      modelFrequency !== null && written === null && hasUnexpressibleSchedule(it.frequency.evidence);
+    const frequency = unexpressible ? null : (written ?? modelFrequency);
     const form = proven(text, it.form);
     const withFood = proven(text, it.with_food);
     const duration = proven(text, it.duration_days);
@@ -238,7 +269,7 @@ export async function extractPrescription(
   });
 
   const { text, map } = redact(doc.text, { knownNames: user.fullName ? [user.fullName] : [] });
-  const today = todayIst();
+  const today = istDayOf(new Date().toISOString());
   const { object, ai } = await runAi({
     feature: "rx_extract",
     kind: "text",
@@ -286,8 +317,9 @@ export async function extractPrescription(
     }));
     const { data: itemRows, error: itemError } = await sb.from("prescription_items").insert(rows).select("id");
     if (itemError || !itemRows) {
-      // Nothing half-saved (SPEC §3 step 6).
-      await sb.from("prescriptions").delete().eq("id", prescriptionId);
+      // Nothing half-saved (SPEC Â§3 step 6): the header goes too, and a rollback that fails is logged, not silent (#709).
+      const { error: rollbackError } = await sb.from("prescriptions").delete().eq("id", prescriptionId);
+      if (rollbackError) log({ event: "prescription_rollback_failed", prescription_id: prescriptionId });
       throw itemError ?? new Error("prescription items not saved");
     }
     ids = (itemRows as { id: string }[]).map((r) => r.id);

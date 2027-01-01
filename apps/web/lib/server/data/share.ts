@@ -12,13 +12,14 @@ import {
   monthsAgo,
   type MemoryDoseLog,
   type MemoryLabValue,
+  type MemoryMedicineItem,
   type MemoryVital,
+  type PrescriptionItem,
   type ShareRes,
   type ShareScope,
   type TimelineSources,
 } from "@vyana/shared";
 import { notFound } from "../errors";
-import { istDate } from "../dates";
 
 /** `share_links.token` is 24 random bytes as hex. Anything else cannot be a token, so it never reaches the database. */
 export const SHARE_TOKEN_FORMAT = /^[0-9a-f]{48}$/;
@@ -42,7 +43,7 @@ export function ageFromDob(dob: string | null, now: Date): number | null {
   if (!dob) return null;
   const [y, m, d] = dob.split("-").map(Number);
   if (!y || !m || !d) return null;
-  const [ty, tm, td] = istDate(now).split("-").map(Number);
+  const [ty, tm, td] = istDayOf(now.toISOString()).split("-").map(Number);
   let age = ty - y;
   if (tm < m || (tm === m && td < d)) age--;
   return age >= 0 ? age : null;
@@ -93,7 +94,7 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
   if (!row || row.revoked || new Date(row.expires_at).getTime() <= now.getTime()) throw notFound(GONE);
 
   const patient = row.patient_id;
-  const today = istDate(now);
+  const today = istDayOf(now.toISOString());
   const scopes: ShareScope[] = (row.scopes ?? []).filter(isShareScope);
 
   const [profile, conditions, items, contacts] = await Promise.all([
@@ -101,7 +102,7 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
       sb.from("profiles").select("full_name, dob, blood_group, allergies").eq("id", patient),
     ),
     rows<{ name: string }>(sb.from("conditions").select("name").eq("patient_id", patient).eq("active", true).order("created_at")),
-    rows<{ medicine_name: string; strength: string | null; dose: string | null; frequency: string; start_date: string | null; end_date: string | null; created_at: string }>(
+    rows<{ medicine_name: string; strength: string | null; dose: string | null; frequency: PrescriptionItem["frequency"]; start_date: string | null; end_date: string | null; created_at: string }>(
       sb.from("prescription_items").select("medicine_name, strength, dose, frequency, start_date, end_date, created_at").eq("patient_id", patient).eq("active", true).order("created_at"),
     ),
     row.kind === "medical_id"
@@ -157,17 +158,23 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
   // first responder reads, and it never carries the long view, whatever scopes it was given.
   if (row.kind === "timeline" && scopes.length > 0) {
     // Only the scopes that are on are read, in parallel; buildMemory applies the windows
-    // (labs 24 months, vitals 12, adherence 30 days), and the fetches below page past the
-    // row cap up to those windows, so a frequent reading cannot crowd a rarer one out of
-    // the graph. The medicines are the active items already read for the profile, so that
-    // scope needs no query of its own.
-    const doseWindowStart = new Date(new Date(`${today}T00:00:00+05:30`).getTime() - 29 * 24 * 60 * 60 * 1000).toISOString();
-    const [labs, vitals, doseLogs] = await Promise.all([
+    // (labs 24 months, vitals 12, adherence 30 days), and the lab/vital/dose fetches below page
+    // past the row cap up to those windows, so a frequent reading cannot crowd a rarer one out
+    // of the graph. The medicines scope reads every prescription item, not just the active ones
+    // the profile lists, so a medicine that ended inside the window and was deactivated still gets
+    // its bar (issue #600).
+    const doseWindowStart = new Date(new Date(${today}T00:00:00+05:30).getTime() - 29 * 24 * 60 * 60 * 1000).toISOString();
+    const [labs, vitals, doseLogs, memoryMedicines] = await Promise.all([
       scopes.includes("labs") ? fetchLabs(sb, patient, today) : Promise.resolve([] as MemoryLabValue[]),
       scopes.includes("vitals") ? fetchVitals(sb, patient, today) : Promise.resolve([] as MemoryVital[]),
       scopes.includes("adherence") ? fetchDoseLogs(sb, patient, doseWindowStart) : Promise.resolve([] as MemoryDoseLog[]),
+      scopes.includes("medicines")
+        ? rows<MemoryMedicineItem>(
+            sb.from("prescription_items").select("medicine_name, strength, dose, frequency, start_date, end_date, created_at").eq("patient_id", patient).order("created_at"),
+          )
+        : Promise.resolve(items),
     ]);
-    res.memory = buildMemory({ labs, vitals, medicines: items, adherence: doseLogs }, scopes, today);
+    res.memory = buildMemory({ labs, vitals, medicines: memoryMedicines, adherence: doseLogs }, scopes, today);
   }
 
   // A successful open counts for the patient ("Opened N times"). The bump is one atomic
@@ -245,7 +252,7 @@ async function fetchVitals(sb: SupabaseClient, patient: string, today: string): 
     const page = await rows<MemoryVital>(
       sb
         .from("vitals")
-        .select("type, value, value2, unit, measured_at")
+        .select("type, value, value2, unit, measured_at, source")
         .eq("patient_id", patient)
         .order("measured_at", { ascending: false })
         .order("id", { ascending: false })
