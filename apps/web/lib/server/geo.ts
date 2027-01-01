@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { log } from "./log";
-import { isWebMock } from "./web/domains";
+import { isWebMock } from "./mock";
 import { readTextCapped } from "./web/fetch-page";
 
 /**

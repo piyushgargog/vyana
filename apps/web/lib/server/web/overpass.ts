@@ -3,8 +3,8 @@ import type { EmergencyNearbyRes, Hospital } from "@vyana/shared";
 import { TTL, cached } from "../cache";
 import { reverseGeocode } from "../geo";
 import { log } from "../log";
+import { isWebMock } from "../mock";
 import { supabaseAdmin } from "../supabase-admin";
-import { isWebMock } from "./domains";
 import { readTextCapped } from "./fetch-page";
 
 /**

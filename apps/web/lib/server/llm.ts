@@ -5,6 +5,7 @@ import { wrapLanguageModel, type LanguageModel, type LanguageModelMiddleware } f
 import { AppError } from "./errors";
 import { splitCommaList } from "./lists";
 import { log } from "./log";
+import { isLlmMock } from "./mock";
 
 /**
  * The only place a model provider is named (DESIGN §6, §14). Which providers may see what is decided by PLAN §2A rule 9
@@ -25,8 +26,6 @@ export type ModelKind = "vision" | "text";
  * (public web pages, a condition name), so any wired provider may answer it.
  */
 export type DataClass = "patient" | "public";
-
-export const isLlmMock = () => process.env.LLM_MOCK === "1";
 
 /** The configured primary model id, for `ai_runs` and `AiMeta`. */
 export function modelName(kind: ModelKind): string {
