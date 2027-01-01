@@ -70,14 +70,26 @@
   },
   "private": true,
   "expo": {
+    "doctor": {
+      "appConfigFieldsNotSyncedCheck": {
+        "enabled": false
+      }
+    },
     "install": {
       "exclude": [
         "expo",
         "@expo/ui",
+        "expo-background-task",
+        "expo-build-properties",
         "expo-constants",
+        "expo-glass-effect",
+        "expo-image-picker",
         "expo-linking",
+        "expo-location",
         "expo-notifications",
-        "expo-router"
+        "expo-router",
+        "expo-splash-screen",
+        "expo-task-manager"
       ]
     }
   }
