@@ -6,7 +6,7 @@
 // here is the contracts' `ShareMemory` (#246): a scope that is off leaves its key out entirely.
 // Owner: Vaibhav Parmar
 
-import type { ShareMemory, ShareScope } from "../contracts";
+import type { PrescriptionItem, ShareMemory, ShareScope } from "../contracts";
 import { addDays, istDayOf, monthsAgo } from "./dates";
 
 /** The parts of a record a share link can carry (the words of migration 0014 and the contracts). */
@@ -45,12 +45,12 @@ export interface MemoryVital {
   source?: string | null;
 }
 
-/** One medicine as the server read it (a row of `prescription_items`). */
+/** One medicine as the server read it (a row of `prescription_items`, whose check holds frequency to the prescription enum). */
 export interface MemoryMedicineItem {
   medicine_name: string;
   strength: string | null;
   dose: string | null;
-  frequency: string;
+  frequency: PrescriptionItem["frequency"];
   /** The day the medicine was started, when the prescription says; `created_at` is only the fallback. */
   start_date: string | null;
   created_at: string;
@@ -108,8 +108,14 @@ function buildLabs(values: MemoryLabValue[], today: string): LabTest[] {
       points: kept.map((r) => ({ date: r.measured_on!, value: r.value!, flag: labFlag(r.flag) })),
     });
   }
-  // The tests measured most recently come first; the cap drops the stalest ones.
-  tests.sort((a, b) => (a.points[a.points.length - 1].date < b.points[b.points.length - 1].date ? 1 : -1));
+  // The tests measured most recently come first; on a tie the name decides, so the order never
+  // depends on the order the rows arrived in (the medicines sort below does the same).
+  tests.sort((a, b) => {
+    const aDate = a.points[a.points.length - 1].date;
+    const bDate = b.points[b.points.length - 1].date;
+    if (aDate !== bDate) return aDate < bDate ? 1 : -1;
+    return a.test_name < b.test_name ? -1 : a.test_name > b.test_name ? 1 : 0;
+  });
   return tests.slice(0, MEMORY_LAB_TESTS);
 }
 
@@ -138,7 +144,14 @@ function buildVitals(vitals: MemoryVital[], today: string): VitalSeries[] {
       })),
     });
   }
-  series.sort((a, b) => (a.points[a.points.length - 1].at < b.points[b.points.length - 1].at ? 1 : -1));
+  // The series read most recently come first; on a tie the type decides, so the order never
+  // depends on the order the rows arrived in.
+  series.sort((a, b) => {
+    const aAt = a.points[a.points.length - 1].at;
+    const bAt = b.points[b.points.length - 1].at;
+    if (aAt !== bAt) return aAt < bAt ? 1 : -1;
+    return a.type < b.type ? -1 : a.type > b.type ? 1 : 0;
+  });
   return series;
 }
 
@@ -158,7 +171,31 @@ function buildMedicines(items: MemoryMedicineItem[], today: string): Medicine[] 
       start: i.start_date ?? istDayOf(i.created_at),
       end: i.end_date,
     }))
-    .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.name < b.name ? -1 : 1));
+    // Start day, then name; on a full tie the order keeps going through the rest of the row
+    // (strength, dose, frequency, end) until it is total, so the order never depends on the
+    // order the rows arrived in. A bare 0 on a full tie would leave that to the input order,
+    // because a stable sort keeps tied rows where they were. Null sorts before any string,
+    // so a missing value and an empty one never collapse into the same key.
+    .sort((a, b) => {
+      const compareText = (x: string | null, y: string | null): number => {
+        if (x === y) return 0;
+        if (x === null) return -1;
+        if (y === null) return 1;
+        return x < y ? -1 : 1;
+      };
+      for (const [x, y] of [
+        [a.start, b.start],
+        [a.name, b.name],
+        [a.strength, b.strength],
+        [a.dose, b.dose],
+        [a.frequency, b.frequency],
+        [a.end, b.end],
+      ] as const) {
+        const cmp = compareText(x, y);
+        if (cmp !== 0) return cmp;
+      }
+      return 0;
+    });
 }
 
 function buildAdherence(logs: MemoryDoseLog[], today: string): Adherence {
@@ -170,17 +207,20 @@ function buildAdherence(logs: MemoryDoseLog[], today: string): Adherence {
     byDate.set(day.date, day);
   }
   let taken = 0;
-  let logged = 0;
+  let missed = 0;
   for (const log of logs) {
     const day = byDate.get(istDayOf(log.scheduled_for));
     if (!day) continue;
     if (log.status === "taken" || log.status === "missed" || log.status === "skipped") {
       day[log.status]++;
-      logged++;
       if (log.status === "taken") taken++;
+      if (log.status === "missed") missed++;
     }
   }
-  return { days, percent_taken: logged === 0 ? null : Math.round((taken / logged) * 100) };
+  // A skipped dose is a choice, so it is left out of the percent, the same rule computeAdherence
+  // in db/queries/doses.ts documents; with nothing taken or missed the percentage is null.
+  const due = taken + missed;
+  return { days, percent_taken: due === 0 ? null : Math.round((taken / due) * 100) };
 }
 
 /**
