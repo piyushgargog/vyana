@@ -1,0 +1,44 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath('com.android.tools.build:gradle')
+    classpath('com.facebook.react:react-native-gradle-plugin')
+    classpath('org.jetbrains.kotlin:kotlin-gradle-plugin')
+  }
+}
+
+allprojects {
+  repositories {
+    google()
+    mavenCentral()
+    maven { url 'https://www.jitpack.io' }
+  }
+}
+
+subprojects { subproject ->
+  // On Windows, pnpm's deeply nested node_modules paths can exceed CMake's 250-char
+  // CMAKE_OBJECT_PATH_MAX limit and trap Ninja in a reconfigure loop.
+  // Keeping CMake staging under android/.cxx/<module> shortens every object path cleanly.
+  subproject.plugins.withId("com.android.library") {
+    def androidExt = subproject.extensions.findByName("android")
+    if (androidExt?.hasProperty("externalNativeBuild") && androidExt.externalNativeBuild?.cmake != null) {
+      androidExt.externalNativeBuild.cmake.buildStagingDirectory =
+        file("${rootDir}/.cxx/${subproject.name}")
+    }
+  }
+  subproject.plugins.withId("com.android.application") {
+    def androidExt = subproject.extensions.findByName("android")
+    if (androidExt?.hasProperty("externalNativeBuild") && androidExt.externalNativeBuild?.cmake != null) {
+      androidExt.externalNativeBuild.cmake.buildStagingDirectory =
+        file("${rootDir}/.cxx/${subproject.name}")
+    }
+  }
+}
+
+apply plugin: "expo-root-project"
+apply plugin: "com.facebook.react.rootproject"
