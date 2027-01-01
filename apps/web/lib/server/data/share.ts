@@ -163,7 +163,7 @@ export async function loadSharedRecord(sb: SupabaseClient, token: string, now: D
     // of the graph. The medicines scope reads every prescription item, not just the active ones
     // the profile lists, so a medicine that ended inside the window and was deactivated still gets
     // its bar (issue #600).
-    const doseWindowStart = new Date(new Date(${today}T00:00:00+05:30).getTime() - 29 * 24 * 60 * 60 * 1000).toISOString();
+    const doseWindowStart = new Date(new Date(`${today}T00:00:00+05:30`).getTime() - 29 * 24 * 60 * 60 * 1000).toISOString();
     const [labs, vitals, doseLogs, memoryMedicines] = await Promise.all([
       scopes.includes("labs") ? fetchLabs(sb, patient, today) : Promise.resolve([] as MemoryLabValue[]),
       scopes.includes("vitals") ? fetchVitals(sb, patient, today) : Promise.resolve([] as MemoryVital[]),
